@@ -1,0 +1,1186 @@
+You are an annotator in a software engineering research study. You label whether the source code of an Android app agrees with the input/output contract of the on-device ML model it loads. Follow the codebook exactly. Judge only from the material shown. Use an empty `elements` list and a null `effect` unless the verdict is `inconsistent`.
+
+CODEBOOK
+# Codebook: model–code contract consistency (v1.0, frozen before labelling)
+
+Each case shows (a) the contract of an on-device model as read from the model binary at one commit
+(input/output tensor shapes, dtypes, quantization) and (b) excerpts of the Android source files that
+load that model at the same commit. Label the case on the dimensions below. Judge only from what is
+shown; when the excerpt does not show enough, use `cannot_tell`.
+
+## D1. Verdict (required)
+- `consistent` — every hard-coded assumption visible in the code agrees with the model contract.
+- `inconsistent` — at least one hard-coded assumption contradicts the contract, so inference would
+  throw, read the wrong memory, or produce wrongly interpreted output (e.g., 4 classes but 1 label).
+- `adaptive` — the code reads the relevant shapes/dtypes from the interpreter at runtime
+  (e.g., `getInputTensor(0).shape()`), so it adapts to the model; no contradicting literal remains.
+- `cannot_tell` — the excerpt is insufficient, or the code shown does not use this model.
+
+## D2. Contract element at fault (only when D1 = inconsistent; choose all that apply)
+- `input_shape` — input size/resolution or element count differs (buffer size, resize target, array dims).
+- `input_dtype` — element type or bytes per element differ (e.g., float32 buffer for a uint8 model).
+- `quantization` — scale/zero-point assumptions differ (e.g., float normalization fed to an int8 model).
+- `output_shape` — output array shape or element count differs.
+- `output_dtype` — output element type differs.
+- `label_count` — number of labels differs from the number of output classes (±1 for a background class is allowed).
+- `tensor_count` — number of input/output tensors differs from what the code passes.
+- `other` — describe in the note.
+
+## D3. Expected runtime effect (only when D1 = inconsistent)
+- `crash` — an exception escapes and would crash or abort the feature.
+- `silent_degradation` — the error is caught and the app falls back, or results are silently wrong.
+- `unclear`
+
+## D4. Note
+One sentence citing the line(s) that justify the label.
+
+## Worked examples
+1. Model input [1,224,224,3] float32. Code: `allocateDirect(4*224*224*3)`, `ResizeOp(224,224)`,
+   output `Array(1){FloatArray(1001)}`; model output [1,1001]. → D1 consistent.
+2. Model output [1,192] float32. Code: `val out = Array(1){FloatArray(128)}; interp.run(buf, out)`
+   inside `try { … } catch (e: Exception) { fallback() }`. → D1 inconsistent, D2 output_shape,
+   D3 silent_degradation.
+3. Model input [1,320,320,3] uint8. Code: `val shape = interpreter.getInputTensor(0).shape()` and the
+   buffer is sized from `shape`. → D1 adaptive.
+4. Model output [1,4]. Code loads `labels.txt` with 1 line and indexes `labels[argmax]`. → D1
+   inconsistent, D2 label_count, D3 crash.
+5. Excerpt shows only an import and a file name string; no buffer, array or resize code. → cannot_tell.
+
+
+ANSWER FORMAT (strict)
+Label every case below independently. Reply with ONE code block and nothing else. Inside it, write exactly one JSON object per line, one line per case, in the order given, with these keys:
+{"case_id": "C001", "verdict": "consistent|inconsistent|adaptive|cannot_tell", "elements": [], "effect": null, "note": "one sentence citing the lines"}
+`elements` uses only: input_shape, input_dtype, quantization, output_shape, output_dtype, label_count, tensor_count, other. `effect` is one of crash, silent_degradation, unclear, or null. Do not use tools, web search, or outside knowledge of these repositories.
+
+BATCH 03: 10 cases (C021 to C030)
+
+=== CASE C021
+Model file: app/src/main/assets/plagas_model.tflite
+
+MODEL CONTRACT (read from the binary):
+{"inputs": [{"shape": [1, 224, 224, 3], "dtype": "float32", "q": [0.0, 0]}], "outputs": [{"shape": [1, 3], "dtype": "float32", "q": [0.0, 0]}]}
+
+SOURCE EXCERPTS (line numbers from the file):
+// FILE app/src/main/java/com/example/cuidacultivo/utils/PlagasModel.kt
+17: }
+18: 
+19: fun runModel(context: Context, bitmap: Bitmap): String {
+20:     val tflite = Interpreter(loadModelFile(context, "plagas_model.tflite"))
+21: 
+22:     // Ajusta tamaño según tu modelo
+23:     val inputBitmap = Bitmap.createScaledBitmap(bitmap, 224, 224, true)
+24:     val input = Array(1) { Array(224) { Array(224) { FloatArray(3) } } }
+25: 
+26:     for (x in 0 until 224) {
+27:         for (y in 0 until 224) {
+32:         }
+33:     }
+34: 
+35:     val output = Array(1) { FloatArray(5) } // Cambia 5 por el número de clases de tu modelo
+36:     tflite.run(input, output)
+37: 
+38:     val maxIndex = output[0].indices.maxByOrNull { output[0][it] } ?: -1
+39:     val labels = listOf("Plaga1", "Plaga2", "Plaga3", "Plaga4", "Plaga5") // Tus etiquetas
+40:     return if (maxIndex >= 0) labels[maxIndex] else "Desconocida"
+41: }
+// FILE app/src/main/java/com/example/cuidacultivo/utils/runModel.kt
+11: fun runModel(context: Context, bitmap: Bitmap): String {
+12: 
+13:     // === 1. Cargar modelo e Interprete ===
+14:     val modelBytes = context.assets.open("plagas_model.tflite").readBytes()
+15:     val buffer = ByteBuffer.allocateDirect(modelBytes.size)
+16:     buffer.order(ByteOrder.nativeOrder())
+17:     buffer.put(modelBytes)
+18: 
+19:     val tflite = Interpreter(buffer)
+20: 
+21:     // === 2. Preparar Entrada ===
+22:     val inputTensor = tflite.getInputTensor(0)
+23:     val shape = inputTensor.shape()
+24:     val inputH = shape[1]
+25:     val inputW = shape[2]
+26: 
+27:     val resized = Bitmap.createScaledBitmap(bitmap, inputW, inputH, true)
+28:     val inputBuffer = ByteBuffer.allocateDirect(4 * inputW * inputH * 3).order(ByteOrder.nativeOrder())
+29: 
+30:     for (y in 0 until inputH) {
+31:         for (x in 0 until inputW) {
+38:     }
+39: 
+40:     // === 3. Ejecutar Inferencia ===
+41:     val labels = listOf(
+42:         "Broca_del_cafe",
+43:         "Cochinillas_harinosas",
+44:         "Minador_de_la_hoja"
+45:     )
+46: 
+47:     val output = Array(1) { FloatArray(labels.size) } // Ajustado dinámicamente al tamaño de tu lista
+48:     tflite.run(inputBuffer, output)
+49:     val probs = output[0]
+50: 
+51:     // === 4. Buscar la mejor predicción ===
+52:     val maxIndex = probs.indices.maxByOrNull { probs[it] } ?: 0
+53:     val bestLabel = labels[maxIndex]
+54:     val bestProb = probs[maxIndex]
+55: 
+56:     Log.d("MODEL_DEBUG", "Predicción: $bestLabel con ${(bestProb * 100).toInt()}%")
+
+=== END CASE C021
+
+=== CASE C022
+Model file: Asfalis/app/build/intermediates/merged_assets/debug/mergeDebugAssets/out/mask_detector.tflite
+
+MODEL CONTRACT (read from the binary):
+{"inputs": [{"shape": [1, 224, 224, 3], "dtype": "float32", "q": [0.0, 0]}], "outputs": [{"shape": [1, 2], "dtype": "float32", "q": [0.0, 0]}]}
+
+SOURCE EXCERPTS (line numbers from the file):
+// FILE Asfalis/app/src/main/java/org/tensorflow/lite/examples/detection/DetectorActivity.java
+29: import android.media.ImageReader.OnImageAvailableListener;
+30: import android.os.Bundle;
+31: import android.os.SystemClock;
+32: import android.util.Size;
+33: import android.util.TypedValue;
+34: import android.view.View;
+35: import android.widget.Button;
+65:   private static final Logger LOGGER = new Logger();
+66: 
+67:   // Configuration values for the prepackaged SSD model.
+68:   //private static final int TF_OD_API_INPUT_SIZE = 300;
+69:   //private static final boolean TF_OD_API_IS_QUANTIZED = true;
+70:   //private static final String TF_OD_API_MODEL_FILE = "detect.tflite";
+71:   //private static final String TF_OD_API_LABELS_FILE = "file:///android_asset/labelmap.txt";
+72: 
+73:   //private static final Size DESIRED_PREVIEW_SIZE = new Size(640, 480);
+74: 
+75:   // Face Mask
+76:   private static final int TF_OD_API_INPUT_SIZE = 224;
+77:   private static final boolean TF_OD_API_IS_QUANTIZED = false;
+78:   private static final String TF_OD_API_MODEL_FILE = "mask_detector.tflite";
+79:   private static final String TF_OD_API_LABELS_FILE = "file:///android_asset/mask_labelmap.txt";
+80: 
+81:   private static final DetectorMode MODE = DetectorMode.TF_OD_API;
+83:   private static final float MINIMUM_CONFIDENCE_TF_OD_API = 0.5f;
+84:   private static final boolean MAINTAIN_ASPECT = false;
+85: 
+86:   private static final Size DESIRED_PREVIEW_SIZE = new Size(800, 600);
+87:   //private static final int CROP_SIZE = 320;
+88:   //private static final Size CROP_SIZE = new Size(320, 320);
+89: 
+90: 
+91:   private static final boolean SAVE_PREVIEW_BITMAP = false;
+92:   private static final float TEXT_SIZE_DIP = 10;
+93:   OverlayView trackingOverlay;
+94:   private Integer sensorOrientation;
+95: 
+144:   }
+145: 
+146:   @Override
+147:   public void onPreviewSizeChosen(final Size size, final int rotation) {
+148:     final float textSizePx =
+149:             TypedValue.applyDimension(
+150:                     TypedValue.COMPLEX_UNIT_DIP, TEXT_SIZE_DIP, getResources().getDisplayMetrics());
+151:     borderedText = new BorderedText(textSizePx);
+152:     borderedText.setTypeface(Typeface.MONOSPACE);
+153: 
+154:     tracker = new MultiBoxTracker(this);
+160:                       getAssets(),
+161:                       TF_OD_API_MODEL_FILE,
+162:                       TF_OD_API_LABELS_FILE,
+163:                       TF_OD_API_INPUT_SIZE,
+164:                       TF_OD_API_IS_QUANTIZED);
+165:       //cropSize = TF_OD_API_INPUT_SIZE;
+166:     } catch (final IOException e) {
+167:       e.printStackTrace();
+168:       LOGGER.e(e, "Exception initializing classifier!");
+169:       Toast toast =
+197:     croppedBitmap = Bitmap.createBitmap(cropW, cropH, Config.ARGB_8888);
+198: 
+199:     portraitBmp = Bitmap.createBitmap(targetW, targetH, Config.ARGB_8888);
+200:     faceBmp = Bitmap.createBitmap(TF_OD_API_INPUT_SIZE, TF_OD_API_INPUT_SIZE, Config.ARGB_8888);
+201: 
+202:     frameToCropTransform =
+203:             ImageUtils.getTransformationMatrix(
+286:   }
+287: 
+288:   @Override
+289:   protected Size getDesiredPreviewFrameSize() {
+290:     return DESIRED_PREVIEW_SIZE;
+291:   }
+292: 
+293:   // Which detection model to use: by default uses Tensorflow Object Detection API frozen
+430: 
+431:         // translates portrait to origin and scales to fit input inference size
+432:         //cv.drawRect(faceBB, paint);
+433:         float sx = ((float) TF_OD_API_INPUT_SIZE) / faceBB.width();
+434:         float sy = ((float) TF_OD_API_INPUT_SIZE) / faceBB.height();
+435:         Matrix matrix = new Matrix();
+436:         matrix.postTranslate(-faceBB.left, -faceBB.top);
+437:         matrix.postScale(sx, sy);
+
+=== END CASE C022
+
+=== CASE C023
+Model file: tflite/styletransfer/src/main/assets/style_transfer_quantized_dynamic.tflite
+
+MODEL CONTRACT (read from the binary):
+{"inputs": [{"shape": [1, 384, 384, 3], "dtype": "float32", "q": [0.0, 0]}, {"shape": [1, 1, 1, 100], "dtype": "float32", "q": [0.0, 0]}], "outputs": [{"shape": [], "dtype": "float32", "q": [0.0, 0]}]}
+
+SOURCE EXCERPTS (line numbers from the file):
+// FILE tflite/styletransfer/src/main/java/com/bendenen/visionai/tflite/styletransfer/ArtisticStyleTransferMlExecutorImpl.kt
+29:     private var updateBottleNeck = true
+30: 
+31:     private val contentImageFloatArrayBuffer by lazy {
+32:         FloatArray(1 * CONTENT_IMAGE_SIZE * CONTENT_IMAGE_SIZE * CHANNELS_NUM)
+33:     }
+34:     private val contentImageDataBuffer by lazy {
+35:         ByteBuffer.allocateDirect(
+36:             1 * CONTENT_IMAGE_SIZE * CONTENT_IMAGE_SIZE * CHANNELS_NUM * 4
+37:         ).also {
+38:             it.order(ByteOrder.nativeOrder())
+39:         }
+40:     }
+41:     private val finalImageData by lazy {
+42:         Array(1) {
+43:             Array(CONTENT_IMAGE_SIZE) {
+44:                 Array(CONTENT_IMAGE_SIZE) {
+45:                     FloatArray(
+46:                         CHANNELS_NUM
+47:                     )
+48:                 }
+54:         updateBottleNeck = true
+55:         this.styleBitmap = styleBitmap
+56:         bottleNeckBuffer =
+57:             Array(BOTTLE_NECK_SIZE[0]) {
+58:                 Array(BOTTLE_NECK_SIZE[1]) {
+59:                     Array(BOTTLE_NECK_SIZE[2]) {
+60:                         FloatArray(
+61:                             BOTTLE_NECK_SIZE[3]
+62:                         )
+63:                     }
+64:                 }
+76: 
+77:         if (updateBottleNeck) {
+78:             val imageStyleData =
+79:                 ByteBuffer.allocateDirect(1 * STYLE_IMAGE_SIZE * STYLE_IMAGE_SIZE * CHANNELS_NUM * 4)
+80:             imageStyleData.order(ByteOrder.nativeOrder())
+81:             styleBitmap.toNormalizedFloatByteBuffer(
+82:                 imageStyleData,
+83:                 STYLE_IMAGE_SIZE,
+84:                 IMAGE_MEAN
+85:             )
+86:             getStyleImageTfLite().run(imageStyleData, bottleNeckBuffer)
+87:             updateBottleNeck = false
+88:         }
+89: 
+104:         return finalImageData
+105:     }
+106: 
+107:     override fun getStyleImageSize(): Int = STYLE_IMAGE_SIZE
+108: 
+109:     override fun getContentImageSize(): Int = CONTENT_IMAGE_SIZE
+110: 
+111:     override fun close() {
+112:         //TODO: Close
+123: 
+124:         private const val TAG = "ArtisticStyleTransfer"
+125: 
+126:         private const val STYLE_IMAGE_SIZE = 256
+127:         private const val CONTENT_IMAGE_SIZE = 384
+128:         const val CHANNELS_NUM = 3
+129: 
+130:         private val BOTTLE_NECK_SIZE = arrayOf(1, 1, 1, 100)
+131: 
+132:         private const val STYLE_PREDICT_FILE_NAME = "style_predict_quantized_256.tflite"
+133:         private const val STYLE_TRANSFER_FILE_NAME = "style_transfer_quantized_dynamic.tflite"
+134: 
+135:         private const val IMAGE_MEAN = 255.0f
+136:     }
+
+=== END CASE C023
+
+=== CASE C024
+Model file: interfaceUI1/app/Assets Folder/sign_model.tflite
+
+MODEL CONTRACT (read from the binary):
+{"inputs": [{"shape": [1, 30, 132], "dtype": "float32", "q": [0.0, 0]}], "outputs": [{"shape": [1, 109], "dtype": "float32", "q": [0.0, 0]}]}
+
+SOURCE EXCERPTS (line numbers from the file):
+// FILE interfaceUI1/app/src/main/java/com/example/interfaceui1/SignEngine.kt
+93:     private var clipSeconds = 4.07f
+94:     private var numFrames = 30
+95:     private var numFeatures = 132
+96:     private var labels = listOf<String>()
+97: 
+98:     private val timeBuffer = ArrayDeque<FrameEntry>()
+99:     private val votes = ArrayDeque<PredictionVote>()
+177: 
+178:     init {
+179:         initTts()
+180:         loadModelAndLabels()
+181:         setupHandLandmarker()
+182:     }
+183: 
+204:         }
+205:     }
+206: 
+207:     private fun loadModelAndLabels() {
+208:         try {
+209:             val assetManager = activity.assets
+210: 
+215:                 if (jsonObject.has("num_frames")) numFrames = jsonObject.getInt("num_frames")
+216:                 if (jsonObject.has("num_features")) numFeatures = jsonObject.getInt("num_features")
+217:                 if (jsonObject.has("clip_seconds")) clipSeconds = jsonObject.getDouble("clip_seconds").toFloat()
+218:             } catch (e: Exception) {
+219:                 Log.w(TAG, "Could not load model_info.json, using defaults", e)
+220:             }
+221: 
+222:             // Load labels.txt
+223:             labels = assetManager.open("labels.txt").bufferedReader().useLines { lines ->
+224:                 lines.map { it.trim() }.filter { it.isNotEmpty() }.toList()
+225:             }
+226: 
+227:             // Load sign_model.tflite
+228:             val modelBuffer = loadModelFile("sign_model.tflite")
+229:             val options = Interpreter.Options().apply {
+230:                 setNumThreads(4)
+231:             }
+232:             tfliteInterpreter = Interpreter(modelBuffer, options)
+233:         } catch (e: Exception) {
+234:             Log.e(TAG, "Error loading model or labels", e)
+235:             activity.runOnUiThread { onError("Failed to load sign recognition model: ${e.message ?: "Unknown error"}") }
+236:         }
+237:     }
+267:                 .build()
+268: 
+269:             handLandmarker = HandLandmarker.createFromOptions(activity, options)
+270:         } catch (e: Exception) {
+271:             Log.e(TAG, "Error initializing HandLandmarker", e)
+272:             activity.runOnUiThread { onError("Failed to initialize hand tracking: ${e.message ?: "Unknown error"}") }
+273:         }
+358:                     imageAnalysis,
+359:                     videoCap
+360:                 )
+361:             } catch (e: Exception) {
+362:                 Log.e(TAG, "Failed to start camera", e)
+363:                 activity.runOnUiThread { onError("Failed to start camera: ${e.message ?: "Unknown error"}") }
+364:             }
+465:             val frameTimestampMs = SystemClock.uptimeMillis()
+466: 
+467:             landmarker.detectAsync(mpImage, frameTimestampMs)
+468:         } catch (e: Exception) {
+469:             Log.e(TAG, "Error processing camera frame", e)
+470:         } finally {
+471:             imageProxy.close()
+473:     }
+474: 
+475:     private fun computeHandFeatures(landmarks: List<NormalizedLandmark>): FloatArray {
+476:         if (landmarks.isEmpty()) return FloatArray(66)
+477: 
+478:         val wristX = landmarks[0].x()
+479:         val wristY = landmarks[0].y()
+486: 
+487:         val norm = sqrt(rel9X * rel9X + rel9Y * rel9Y + rel9Z * rel9Z) + 1e-6f
+488: 
+489:         val features = FloatArray(66)
+490:         for (i in 0 until minOf(21, landmarks.size)) {
+491:             val lm = landmarks[i]
+492:             features[i * 3] = (lm.x() - wristX) / norm
+503:     }
+504: 
+505:     private fun processHandLandmarks(result: HandLandmarkerResult) {
+506:         val features = FloatArray(numFeatures) // 132 floats
+507: 
+508:         val landmarksList = result.landmarks()
+509:         val handednessList = result.handedness()
+542: 
+543:     private fun runInferenceFromBuffer() {
+544:         val interpreter = tfliteInterpreter ?: return
+545:         if (labels.isEmpty()) return
+546: 
+547:         val snapshot: List<FrameEntry>
+548:         synchronized(timeBuffer) {
+553:         if (snapshot.size < 5) return
+554: 
+555:         // Sample 30 frames evenly across the time window (matching Python np.linspace)
+556:         val sampledSequence = Array(1) { Array(numFrames) { FloatArray(numFeatures) } }
+557:         val maxIdx = snapshot.size - 1
+558: 
+559:         for (i in 0 until numFrames) {
+561:             sampledSequence[0][i] = snapshot[idx].features
+562:         }
+563: 
+564:         val numClasses = labels.size
+565:         val output = Array(1) { FloatArray(numClasses) }
+566: 
+567:         try {
+568:             interpreter.run(sampledSequence, output)
+569: 
+570:             val predictions = output[0]
+571:             var bestIdx = -1
+578:                 }
+579:             }
+580: 
+581:             if (bestIdx in labels.indices) {
+582:                 votes.addLast(PredictionVote(bestIdx, bestScore))
+583:                 while (votes.size > VOTE_WINDOW) {
+584:                     votes.removeFirst()
+606:                     val avgConf = sumConf / topCount
+607: 
+// FILE interfaceUI1/app/src/main/java/com/example/interfaceui1/VideoAnnotationActivity.kt
+76: 
+77:     private var handLandmarker: HandLandmarker? = null
+78:     private var tfliteInterpreter: Interpreter? = null
+79:     private var labels = listOf<String>()
+80:     private var numFrames = 30
+81:     private var numFeatures = 132
+82:     private var clipSeconds = 4.07f
+113:             return
+114:         }
+115: 
+116:         loadModelAndLabels()
+117:         setupHandLandmarker()
+118: 
+119:         analyzeVideoAndPlay(videoUri!!)
+120:     }
+121: 
+122:     private fun loadModelAndLabels() {
+123:         try {
+124:             val jsonString = assets.open("model_info.json").bufferedReader().use { it.readText() }
+125:             val jsonObject = JSONObject(jsonString)
+127:             if (jsonObject.has("num_features")) numFeatures = jsonObject.getInt("num_features")
+128:             if (jsonObject.has("clip_seconds")) clipSeconds = jsonObject.getDouble("clip_seconds").toFloat()
+129: 
+130:             labels = assets.open("labels.txt").bufferedReader().useLines { lines ->
+131:                 lines.map { it.trim() }.filter { it.isNotEmpty() }.toList()
+132:             }
+133: 
+134:             val fileDescriptor = assets.openFd("sign_model.tflite")
+135:             val inputStream = FileInputStream(fileDescriptor.fileDescriptor)
+136:             val fileChannel = inputStream.channel
+137:             val modelBuffer = fileChannel.map(
+142: 
+143:             val options = Interpreter.Options().apply { setNumThreads(4) }
+144:             tfliteInterpreter = Interpreter(modelBuffer, options)
+145:         } catch (e: Exception) {
+146:             Log.e(TAG, "Error loading model or labels", e)
+147:         }
+148:     }
+149: 
+163:                 .build()
+164: 
+165:             handLandmarker = HandLandmarker.createFromOptions(this, options)
+166:         } catch (e: Exception) {
+167:             Log.e(TAG, "Error initializing HandLandmarker", e)
+168:         }
+169:     }
+237:                         }
+238:                     }
+239:                 }
+240:             } catch (e: Exception) {
+241:                 Log.e(TAG, "Error analyzing video", e)
+242:             } finally {
+243:                 try { retriever.release() } catch (ignored: Exception) {}
+244:             }
+245: 
+246:             runOnUiThread {
+257:     }
+258: 
+259:     private fun processBitmap(bitmap: android.graphics.Bitmap): FloatArray {
+260:         val landmarker = handLandmarker ?: return FloatArray(numFeatures)
+261:         return try {
+262:             val mpImage = BitmapImageBuilder(bitmap).build()
+263:             val result: HandLandmarkerResult = landmarker.detect(mpImage)
+264:             extractFeaturesFromResult(result)
+265:         } catch (e: Exception) {
+266:             FloatArray(numFeatures)
+267:         }
+268:     }
+269: 
+270:     private fun extractFeaturesFromResult(result: HandLandmarkerResult): FloatArray {
+271:         val features = FloatArray(numFeatures)
+272:         val landmarksList = result.landmarks()
+273:         val handednessList = result.handedness()
+274: 
+287:     }
+288: 
+289:     private fun computeHandFeatures(landmarks: List<NormalizedLandmark>): FloatArray {
+290:         if (landmarks.isEmpty()) return FloatArray(66)
+291: 
+292:         val wristX = landmarks[0].x()
+293:         val wristY = landmarks[0].y()
+299: 
+300:         val norm = sqrt(rel9X * rel9X + rel9Y * rel9Y + rel9Z * rel9Z) + 1e-6f
+301: 
+302:         val features = FloatArray(66)
+303:         for (i in 0 until minOf(21, landmarks.size)) {
+304:             val lm = landmarks[i]
+305:             features[i * 3] = (lm.x() - wristX) / norm
+316: 
+317:     private fun predictFromBuffer(timeBuffer: ArrayDeque<FrameEntry>): String? {
+318:         val interpreter = tfliteInterpreter ?: return null
+319:         if (labels.isEmpty() || timeBuffer.isEmpty()) return null
+320: 
+321:         val snapshot = ArrayList(timeBuffer)
+322:         if (snapshot.size < 5) return null
+323: 
+324:         val sampledSequence = Array(1) { Array(numFrames) { FloatArray(numFeatures) } }
+325:         val maxIdx = snapshot.size - 1
+326: 
+327:         for (i in 0 until numFrames) {
+329:             sampledSequence[0][i] = snapshot[idx].features
+330:         }
+331: 
+332:         val numClasses = labels.size
+333:         val output = Array(1) { FloatArray(numClasses) }
+334: 
+335:         return try {
+336:             interpreter.run(sampledSequence, output)
+337:             val predictions = output[0]
+338:             var bestIdx = -1
+339:             var bestScore = -1.0f
+345:                 }
+346:             }
+347: 
+348:             if (bestIdx in labels.indices && bestScore >= 0.35f) {
+349:                 labels[bestIdx]
+350:             } else null
+351:         } catch (e: Exception) {
+352:             null
+353:         }
+
+=== END CASE C024
+
+=== CASE C025
+Model file: app/src/androidTest/assets/best-fp16.tflite
+
+MODEL CONTRACT (read from the binary):
+{"inputs": [{"shape": [1, 320, 320, 3], "dtype": "float32", "q": [0.0, 0]}], "outputs": [{"shape": [1, 6300, 17], "dtype": "float32", "q": [0.0, 0]}]}
+
+SOURCE EXCERPTS (line numbers from the file):
+// FILE app/src/main/java/org/tensorflow/lite/examples/detection/MainActivity.java
+61:         });
+62:         this.sourceBitmap = Utils.getBitmapFromAsset(MainActivity.this, "kite.jpg");
+63: 
+64:         this.cropBitmap = Utils.processBitmap(sourceBitmap, TF_OD_API_INPUT_SIZE);
+65: 
+66:         this.imageView.setImageBitmap(cropBitmap);
+67: 
+76: 
+77:     private static final Logger LOGGER = new Logger();
+78: 
+79:     public static final int TF_OD_API_INPUT_SIZE = 640;
+80: 
+81:     private static final boolean TF_OD_API_IS_QUANTIZED = false;
+82: 
+83:     private static final String TF_OD_API_MODEL_FILE = "best-fp16.tflite";
+84: 
+85:     private static final String TF_OD_API_LABELS_FILE = "file:///android_asset/coco.txt";
+86: 
+105:     private ImageView imageView;
+106: 
+107:     private void initBox() {
+108:         previewHeight = TF_OD_API_INPUT_SIZE;
+109:         previewWidth = TF_OD_API_INPUT_SIZE;
+110:         frameToCropTransform =
+111:                 ImageUtils.getTransformationMatrix(
+112:                         previewWidth, previewHeight,
+113:                         TF_OD_API_INPUT_SIZE, TF_OD_API_INPUT_SIZE,
+114:                         sensorOrientation, MAINTAIN_ASPECT);
+115: 
+116:         cropToFrameTransform = new Matrix();
+121:         trackingOverlay.addCallback(
+122:                 canvas -> tracker.draw(canvas));
+123: 
+124:         tracker.setFrameConfiguration(TF_OD_API_INPUT_SIZE, TF_OD_API_INPUT_SIZE, sensorOrientation);
+125: 
+126:         try {
+127:             detector =
+130:                             TF_OD_API_MODEL_FILE,
+131:                             TF_OD_API_LABELS_FILE,
+132:                             TF_OD_API_IS_QUANTIZED,
+133:                             TF_OD_API_INPUT_SIZE);
+134:         } catch (final IOException e) {
+135:             e.printStackTrace();
+136:             LOGGER.e(e, "Exception initializing classifier!");
+137:             Toast toast =
+// FILE app/src/main/java/org/tensorflow/lite/examples/detection/tflite/DetectorFactory.java
+11:             throws IOException {
+12:         String labelFilename = null;
+13:         boolean isQuantized = false;
+14:         int inputSize = 0;
+15:         int[] output_width = new int[]{0};
+16:         int[][] masks = new int[][]{{0}};
+17:         int[] anchors = new int[]{0};
+19:         if (modelFilename.equals("yolov5s.tflite")) {
+20:             labelFilename = "file:///android_asset/coco.txt";
+21:             isQuantized = false;
+22:             inputSize = 640;
+23:             output_width = new int[]{80, 40, 20};
+24:             masks = new int[][]{{0, 1, 2}, {3, 4, 5}, {6, 7, 8}};
+25:             anchors = new int[]{
+26:                     10,13, 16,30, 33,23, 30,61, 62,45, 59,119, 116,90, 156,198, 373,326
+27:             };
+28:         }
+29:         else if (modelFilename.equals("best-fp16.tflite")) {
+30:             labelFilename = "file:///android_asset/coco.txt";
+31:             isQuantized = false;
+32:             inputSize = 320;
+33:             output_width = new int[]{40, 20, 10};
+34:             masks = new int[][]{{0, 1, 2}, {3, 4, 5}, {6, 7, 8}};
+35:             anchors = new int[]{
+39:         else if (modelFilename.equals("yolov5s-int8.tflite")) {
+40:             labelFilename = "file:///android_asset/coco.txt";
+41:             isQuantized = true;
+42:             inputSize = 320;
+43:             output_width = new int[]{40, 20, 10};
+44:             masks = new int[][]{{0, 1, 2}, {3, 4, 5}, {6, 7, 8}};
+45:             anchors = new int[]{
+47:             };
+48:         }
+49:         return YoloV5Classifier.create(assetManager, modelFilename, labelFilename, isQuantized,
+50:                 inputSize);
+51:     }
+52: 
+53: }
+
+=== END CASE C025
+
+=== CASE C026
+Model file: app/src/main/assets/yolox_nano_poop.tflite
+
+MODEL CONTRACT (read from the binary):
+{"inputs": [{"shape": [1, 3, 416, 416], "dtype": "float32", "q": [0.0, 0]}], "outputs": [{"shape": [1, 6, 3549], "dtype": "float32", "q": [0.0, 0]}]}
+
+SOURCE EXCERPTS (line numbers from the file):
+// FILE app/src/main/java/io/github/cuspidroid/SensitiveImageClassifier.java
+20:  * mobile YOLOX-nano model trained from the CC BY 4.0 ScatSpotter dataset.
+21:  */
+22: final class SensitiveImageClassifier {
+23:     private static final int POOP_INPUT_SIZE = 416;
+24:     private static final float POOP_THRESHOLD = 0.25f;
+25:     private static final float POOP_CROP_THRESHOLD = 0.30f;
+26:     private static volatile SensitiveImageClassifier instance;
+59:             return false;
+60:         }
+61:         try {
+62:             float[][] output = new float[1][3];
+63:             interpreter.run(graphicInput(bitmap), output);
+64:             int winner = 0;
+65:             for (int i = 1; i < output[0].length; i++) {
+66:                 if (output[0][i] > output[0][winner]) {
+68:                 }
+69:             }
+70:             return winner != 2 && output[0][winner] >= 0.995f;
+71:         } catch (Throwable ignored) {
+72:             return false;
+73:         }
+74:     }
+83:         graphicLoadAttempted = true;
+84:         try {
+85:             graphicInterpreter = new Interpreter(loadMappedAsset("graphic_violence.tflite"));
+86:         } catch (Throwable ignored) {
+87:             graphicInterpreter = null;
+88:         }
+89:         return graphicInterpreter;
+127: 
+128:     private float poopScore(Bitmap bitmap, Interpreter interpreter) {
+129:         try {
+130:             float[][][] output = new float[1][6][3549];
+131:             interpreter.run(poopInput(bitmap), output);
+132:             float highest = 0f;
+133:             for (int anchor = 0; anchor < output[0][0].length; anchor++) {
+134:                 float width = output[0][2][anchor];
+139:                 }
+140:             }
+141:             return highest;
+142:         } catch (Throwable ignored) {
+143:             return 0f;
+144:         }
+145:     }
+157:             options.setNumThreads(Math.max(1,
+158:                     Math.min(2, Runtime.getRuntime().availableProcessors())));
+159:             poopInterpreter = new Interpreter(
+160:                     loadMappedAsset("yolox_nano_poop.tflite"), options);
+161:         } catch (Throwable ignored) {
+162:             poopInterpreter = null;
+163:         }
+164:         return poopInterpreter;
+165:     }
+166: 
+167:     private ByteBuffer graphicInput(Bitmap bitmap) {
+168:         int cropSize = Math.min(bitmap.getWidth(), bitmap.getHeight());
+169:         Bitmap cropped = Bitmap.createBitmap(bitmap,
+170:                 Math.max(0, (bitmap.getWidth() - cropSize) / 2),
+171:                 Math.max(0, (bitmap.getHeight() - cropSize) / 2),
+172:                 cropSize, cropSize);
+173:         Bitmap scaled = Bitmap.createScaledBitmap(cropped, 320, 320, true);
+174:         if (cropped != bitmap) {
+175:             cropped.recycle();
+176:         }
+177:         ByteBuffer data = ByteBuffer.allocateDirect(320 * 320 * 3 * 4)
+178:                 .order(ByteOrder.LITTLE_ENDIAN);
+179:         int[] pixels = new int[320 * 320];
+180:         scaled.getPixels(pixels, 0, 320, 0, 0, 320, 320);
+189:     }
+190: 
+191:     private ByteBuffer poopInput(Bitmap bitmap) {
+192:         float scale = Math.min(POOP_INPUT_SIZE / (float) bitmap.getWidth(),
+193:                 POOP_INPUT_SIZE / (float) bitmap.getHeight());
+194:         int width = Math.max(1, Math.round(bitmap.getWidth() * scale));
+195:         int height = Math.max(1, Math.round(bitmap.getHeight() * scale));
+196:         Bitmap scaled = Bitmap.createScaledBitmap(bitmap, width, height, true);
+197:         Bitmap letterboxed = Bitmap.createBitmap(
+198:                 POOP_INPUT_SIZE, POOP_INPUT_SIZE, Bitmap.Config.ARGB_8888);
+199:         Canvas canvas = new Canvas(letterboxed);
+200:         canvas.drawColor(Color.rgb(114, 114, 114));
+201:         canvas.drawBitmap(scaled, (POOP_INPUT_SIZE - width) / 2f,
+202:                 (POOP_INPUT_SIZE - height) / 2f, new Paint(Paint.FILTER_BITMAP_FLAG));
+203:         if (scaled != bitmap) {
+204:             scaled.recycle();
+205:         }
+206:         int[] pixels = new int[POOP_INPUT_SIZE * POOP_INPUT_SIZE];
+207:         letterboxed.getPixels(pixels, 0, POOP_INPUT_SIZE, 0, 0,
+208:                 POOP_INPUT_SIZE, POOP_INPUT_SIZE);
+209:         letterboxed.recycle();
+210:         ByteBuffer data = ByteBuffer.allocateDirect(pixels.length * 3 * 4)
+211:                 .order(ByteOrder.nativeOrder());
+212:         for (int channel = 0; channel < 3; channel++) {
+213:             for (int color : pixels) {
+
+=== END CASE C026
+
+=== CASE C027
+Model file: app/src/main/assets/movenet_multipose_fp16.tflite
+
+MODEL CONTRACT (read from the binary):
+{"inputs": [{"shape": [1, 1, 1, 3], "dtype": "uint8", "q": [0.0, 0]}], "outputs": [{"shape": [1, 6, 56], "dtype": "float32", "q": [0.0, 0]}]}
+
+SOURCE EXCERPTS (line numbers from the file):
+// FILE app/src/main/java/org/tensorflow/lite/examples/test/ml/MoveNetMultiPose.kt
+33: import org.tensorflow.lite.support.image.ImageOperator
+34: import org.tensorflow.lite.support.image.ImageProcessor
+35: import org.tensorflow.lite.support.image.TensorImage
+36: import org.tensorflow.lite.support.image.ops.ResizeOp
+37: import org.tensorflow.lite.support.image.ops.ResizeWithCropOrPadOp
+38: import org.tensorflow.lite.support.tensorbuffer.TensorBuffer
+39: import kotlin.math.ceil
+43:     private val type: Type,
+44:     private val gpuDelegate: GpuDelegate?,
+45: ) : PoseDetector {
+46:     private val outputShape = interpreter.getOutputTensor(0).shape()
+47:     private val inputShape = interpreter.getInputTensor(0).shape()
+48:     private var imageWidth: Int = 0
+49:     private var imageHeight: Int = 0
+50:     private var targetWidth: Int = 0
+55:     private var tracker: AbstractTracker? = null
+56: 
+57:     companion object {
+58:         private const val DYNAMIC_MODEL_TARGET_INPUT_SIZE = 256
+59:         private const val SHAPE_MULTIPLE = 32.0
+60:         private const val DETECTION_THRESHOLD = 0.11
+61:         private const val DETECTION_SCORE_INDEX = 55
+95:                     FileUtil.loadMappedFile(
+96:                         context,
+97:                         if (type == Type.Dynamic)
+98:                             "movenet_multipose_fp16.tflite" else ""
+99:                         //@TODO: (khanhlvg) Add support for fixed shape model if it's released.
+100:                     ), options
+101:                 ), type, gpuDelegate
+145:         imageHeight = bitmap.height
+146: 
+147:         // if model type is fixed. get input size from input shape.
+148:         val inputSizeHeight =
+149:             if (type == Type.Dynamic) DYNAMIC_MODEL_TARGET_INPUT_SIZE else inputShape[1]
+150:         val inputSizeWidth =
+151:             if (type == Type.Dynamic) DYNAMIC_MODEL_TARGET_INPUT_SIZE else inputShape[2]
+152: 
+153:         val resizeOp: ImageOperator
+154:         if (imageWidth > imageHeight) {
+155:             val scale = inputSizeWidth / imageWidth.toFloat()
+156:             targetWidth = inputSizeWidth
+157:             scaleHeight = ceil(imageHeight * scale).toInt()
+158:             targetHeight = (ceil((scaleHeight / SHAPE_MULTIPLE)) * SHAPE_MULTIPLE).toInt()
+159:             resizeOp = ResizeOp(scaleHeight, targetWidth, ResizeOp.ResizeMethod.BILINEAR)
+160:         } else {
+161:             val scale = inputSizeHeight / imageHeight.toFloat()
+162:             targetHeight = inputSizeHeight
+163:             scaleWidth = ceil(imageWidth * scale).toInt()
+164:             targetWidth = (ceil((scaleWidth / SHAPE_MULTIPLE)) * SHAPE_MULTIPLE).toInt()
+165:             resizeOp = ResizeOp(targetHeight, scaleWidth, ResizeOp.ResizeMethod.BILINEAR)
+166:         }
+167: 
+168:         val resizeWithCropOrPad = if (type == Type.Dynamic) ResizeWithCropOrPadOp(
+169:             targetHeight,
+170:             targetWidth
+171:         ) else ResizeWithCropOrPadOp(
+172:             inputSizeHeight,
+173:             inputSizeWidth
+174:         )
+175:         val imageProcessor = ImageProcessor.Builder().apply {
+176:             add(resizeOp)
+272:     override fun estimatePoses(bitmap: Bitmap): List<Person> {
+273:         val inferenceStartTimeNanos = SystemClock.elapsedRealtimeNanos()
+274:         val inputTensor = processInputTensor(bitmap)
+275:         val outputTensor = TensorBuffer.createFixedSize(outputShape, DataType.FLOAT32)
+276: 
+277:         // if model is dynamic, resize input before run interpreter
+278:         if (type == Type.Dynamic) {
+280:             interpreter.resizeInput(0, inputShape, true)
+281:             interpreter.allocateTensors()
+282:         }
+283:         interpreter.run(inputTensor.buffer, outputTensor.buffer.rewind())
+284: 
+285:         val processedPerson = postProcess(outputTensor.floatArray)
+286:         lastInferenceTimeNanos =
+
+=== END CASE C027
+
+=== CASE C028
+Model file: android_app/app/src/main/assets/experto_vision_int8.tflite
+
+MODEL CONTRACT (read from the binary):
+{"inputs": [{"shape": [1, 224, 224, 3], "dtype": "float32", "q": [0.0, 0]}], "outputs": [{"shape": [1, 2], "dtype": "float32", "q": [0.0, 0]}, {"shape": [1, 7, 7, 1280], "dtype": "int8", "q": [0.04507525637745857, -122]}]}
+
+SOURCE EXCERPTS (line numbers from the file):
+// FILE android_app/app/src/main/java/com/detectorpreventor/app/ml/VisionClassifier.kt
+20: 
+21:     companion object {
+22:         private const val TAG = "VisionClassifier"
+23:         private const val MODEL_FILE = "experto_vision_int8.tflite"
+24:         private const val ALT_MODEL_FILE = "modelo_vision_int8.tflite"
+25:         private const val INPUT_SIZE = 224
+26:         private const val PIXEL_SIZE = 3
+27:     }
+28: 
+29:     private var interpreter: Interpreter? = null
+38:             .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_FAST)
+39:             .setLandmarkMode(FaceDetectorOptions.LANDMARK_MODE_NONE)
+40:             .setClassificationMode(FaceDetectorOptions.CLASSIFICATION_MODE_NONE)
+41:             .setMinFaceSize(0.12f)
+42:             .build()
+43:         FaceDetection.getClient(options)
+44:     }
+55:             context.assets.open("gradcam_weights.bin").use { stream ->
+56:                 val bytes = stream.readBytes()
+57:                 val floatBuf = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).asFloatBuffer()
+58:                 val weights = FloatArray(floatBuf.remaining())
+59:                 floatBuf.get(weights)
+60:                 gradCamWeights = weights
+61:                 Log.i(TAG, "Pesos Grad-CAM cargados exitosamente: ${weights.size} canales.")
+62:             }
+63:         } catch (e: Exception) {
+64:             Log.w(TAG, "No se pudo cargar gradcam_weights.bin: ${e.message}")
+65:         }
+66:     }
+82:                         interpreter = Interpreter(modelBuffer, options)
+83:                         initialized = true
+84:                         Log.i(TAG, "VisionClassifier TFLite inicializado con éxito usando GpuDelegate.")
+85:                     } catch (e: Exception) {
+86:                         Log.w(TAG, "GpuDelegate no compatible con INT8, reintentando en CPU: ${e.message}")
+87:                         gpuDelegate?.close()
+88:                         gpuDelegate = null
+102:             } else {
+103:                 Log.e(TAG, "Archivo de modelo '$MODEL_FILE' no encontrado en assets. Operando en modo simulado.")
+104:             }
+105:         } catch (e: Exception) {
+106:             Log.e(TAG, "Error al inicializar VisionClassifier TFLite: ${e.message}")
+107:             isInitialized = false
+108:         }
+119:             val maxDim = maxOf(bitmap.width, bitmap.height)
+120:             val scaled = if (maxDim > 640) {
+121:                 val factor = 640f / maxDim
+122:                 Bitmap.createScaledBitmap(bitmap, (bitmap.width * factor).toInt(), (bitmap.height * factor).toInt(), true)
+123:             } else {
+124:                 bitmap
+125:             }
+126:             val inputImage = InputImage.fromBitmap(scaled, 0)
+127:             val faces = Tasks.await(blazeFaceDetector.process(inputImage))
+128:             faces.isNotEmpty()
+129:         } catch (e: Exception) {
+130:             Log.w(TAG, "Error durante verificación facial BlazeFace: ${e.message}")
+131:             true
+132:         }
+188:                 val outTensorCount = currentInterpreter.outputTensorCount
+189:                 if (outTensorCount >= 2) {
+190:                     val outputsMap = HashMap<Int, Any>()
+191:                     val outputScores = Array(1) { FloatArray(2) }
+192:                     val featureMap = Array(1) { Array(7) { Array(7) { ByteArray(1280) } } }
+193:                     outputsMap[0] = outputScores
+194:                     outputsMap[1] = featureMap
+195:                     currentInterpreter.runForMultipleInputsOutputs(arrayOf(inputBuffer), outputsMap)
+201:                     lastGradCamBitmap = computeGradCamBitmap(featureMap[0], probFake)
+202:                     return probFake
+203:                 } else {
+204:                     val outputTensor = currentInterpreter.getOutputTensor(0)
+205:                     val outShape = outputTensor.shape()
+206:                     val numClasses = if (outShape.isNotEmpty()) outShape.last() else 2
+207: 
+208:                     if (numClasses == 1) {
+209:                         val outputBuffer = Array(1) { FloatArray(1) }
+210:                         currentInterpreter.run(inputBuffer, outputBuffer)
+211:                         val logit = outputBuffer[0][0]
+212:                         val calibratedLogit = (logit - 0.078f) * 40.0f
+213:                         val sigmoid = (1.0 / (1.0 + Math.exp(-calibratedLogit.toDouble()))).toFloat().coerceIn(0.01f, 0.99f)
+214:                         lastGradCamBitmap = generateAdaptiveGradCamBitmap(faceBitmap, sigmoid)
+215:                         return sigmoid
+216:                     } else {
+217:                         val outputBuffer = Array(1) { FloatArray(numClasses) }
+218:                         currentInterpreter.run(inputBuffer, outputBuffer)
+219:                         val scoreFake = outputBuffer[0][0]
+220:                         val calibratedLogit = (scoreFake - 0.078f) * 40.0f
+221:                         val probFake = (1.0 / (1.0 + Math.exp(-calibratedLogit.toDouble()))).toFloat().coerceIn(0.01f, 0.99f)
+223:                         return probFake
+224:                     }
+225:                 }
+226:             } catch (e: Exception) {
+227:                 Log.e(TAG, "Error durante inferencia visual TFLite: ${e.message}")
+228:             }
+229:         }
+234:     }
+235: 
+236:     private fun convertBitmapToByteBuffer(bitmap: Bitmap): ByteBuffer {
+237:         val scaled = Bitmap.createScaledBitmap(bitmap, INPUT_SIZE, INPUT_SIZE, true)
+238:         val imgData = ByteBuffer.allocateDirect(4 * INPUT_SIZE * INPUT_SIZE * PIXEL_SIZE)
+239:         imgData.order(ByteOrder.nativeOrder())
+240: 
+241:         val intValues = IntArray(INPUT_SIZE * INPUT_SIZE)
+242:         scaled.getPixels(intValues, 0, scaled.width, 0, 0, scaled.width, scaled.height)
+243: 
+244:         for (pixelValue in intValues) {
+261:             val startOffset = fileDescriptor.startOffset
+262:             val declaredLength = fileDescriptor.declaredLength
+263:             fileChannel.map(FileChannel.MapMode.READ_ONLY, startOffset, declaredLength)
+264:         } catch (e: Exception) {
+265:             try {
+266:                 context.assets.open(modelName).use { stream ->
+267:                     val bytes = stream.readBytes()
+268:                     val buffer = ByteBuffer.allocateDirect(bytes.size).apply {
+269:                         order(ByteOrder.nativeOrder())
+270:                         put(bytes)
+271:                         rewind()
+272:                     }
+273:                     buffer
+274:                 }
+275:             } catch (e2: Exception) {
+276:                 Log.e(TAG, "Error cargando archivo de modelo TFLite '$modelName': ${e2.message}")
+// FILE android_app/app/src/main/java/com/detectorpreventor/app/ml/AudioClassifier.kt
+17:         private const val TAG = "AudioClassifier"
+18:         private const val MODEL_FILE = "experto_audio_int8.tflite"
+19:         private const val ALT_MODEL_FILE = "modelo_audio_int8.tflite"
+20:         private const val INPUT_SIZE = 224
+21:         private const val PIXEL_SIZE = 3
+22:     }
+23: 
+24:     private var interpreter: Interpreter? = null
+46:                         }
+47:                         interpreter = Interpreter(modelBuffer, options)
+48:                         initialized = true
+49:                     } catch (e: Exception) {
+50:                         gpuDelegate?.close()
+51:                         gpuDelegate = null
+52:                     }
+62: 
+63:                 isInitialized = initialized
+64:             }
+65:         } catch (e: Exception) {
+66:             Log.e(TAG, "Error inicializando AudioClassifier: ${e.message}")
+67:             isInitialized = false
+68:         }
+106:                 val inputBuffer = convertBitmapToByteBuffer(spectrogramBitmap)
+107:                 val currentInterpreter = interpreter ?: return fallbackDeterministicAnalysis(spectrogramBitmap)
+108: 
+109:                 val outputTensor = currentInterpreter.getOutputTensor(0)
+110:                 val outShape = outputTensor.shape()
+111:                 val numClasses = if (outShape.isNotEmpty()) outShape.last() else 2
+112: 
+113:                 val rawProb = if (numClasses == 1) {
+114:                     val outputBuffer = Array(1) { FloatArray(1) }
+115:                     currentInterpreter.run(inputBuffer, outputBuffer)
+116:                     val logit = outputBuffer[0][0]
+117:                     (1.0 / (1.0 + Math.exp(-((logit - 0.45) * 10.0)))).toFloat()
+118:                 } else {
+119:                     val outputBuffer = Array(1) { FloatArray(numClasses) }
+120:                     currentInterpreter.run(inputBuffer, outputBuffer)
+121:                     val score0 = outputBuffer[0][0]
+122:                     (1.0 / (1.0 + Math.exp(-((score0 - 0.45) * 12.0)))).toFloat()
+123:                 }
+125:                 val finalProb = (rawProb * 0.40f + spectralProb * 0.60f).coerceIn(0.01f, 0.99f)
+126:                 lastGradCamBitmap = generateSpectrogramGradCam(spectrogramBitmap, finalProb)
+127:                 return finalProb
+128:             } catch (e: Exception) {
+129:                 Log.e(TAG, "Error durante inferencia de audio TFLite: ${e.message}")
+130:             }
+131:         }
+136:     }
+137: 
+138:     private fun evaluateSpectralDistribution(bitmap: Bitmap): Float {
+139:         val scaled = Bitmap.createScaledBitmap(bitmap, 64, 64, false)
+140:         val w = scaled.width
+141:         val h = scaled.height
+142:         val pixels = IntArray(w * h)
+143:         scaled.getPixels(pixels, 0, w, 0, 0, w, h)
+144: 
+145:         var hfEnergy = 0.0
+150: 
+151:         val rowThird = h / 3
+152:         var cumEnergy = 0.0
+153:         val totalEnergyByRow = DoubleArray(h)
+154: 
+155:         for (y in 0 until h) {
+156:             var prevLum = 0.0
+208: 
+209:     private fun generateSpectrogramGradCam(spectrogram: Bitmap, riskProbability: Float): Bitmap {
+210:         val outBitmap = Bitmap.createBitmap(224, 224, Bitmap.Config.ARGB_8888)
+211:         val pixels = IntArray(224 * 224)
+212:         val isHighRisk = riskProbability >= 0.5f
+213:         val baseAlpha = if (isHighRisk) (riskProbability * 0.80f).coerceIn(0.40f, 0.85f) else 0.25f
+214: 
+253:     }
+254: 
+255:     private fun convertBitmapToByteBuffer(bitmap: Bitmap): ByteBuffer {
+256:         val scaled = Bitmap.createScaledBitmap(bitmap, INPUT_SIZE, INPUT_SIZE, true)
+257:         val imgData = ByteBuffer.allocateDirect(4 * INPUT_SIZE * INPUT_SIZE * PIXEL_SIZE)
+258:         imgData.order(ByteOrder.nativeOrder())
+259: 
+260:         val intValues = IntArray(INPUT_SIZE * INPUT_SIZE)
+261:         scaled.getPixels(intValues, 0, scaled.width, 0, 0, scaled.width, scaled.height)
+262: 
+263:         for (pixelValue in intValues) {
+280:             val startOffset = fileDescriptor.startOffset
+281:             val declaredLength = fileDescriptor.declaredLength
+282:             fileChannel.map(FileChannel.MapMode.READ_ONLY, startOffset, declaredLength)
+283:         } catch (e: Exception) {
+284:             try {
+285:                 context.assets.open(modelName).use { stream ->
+286:                     val bytes = stream.readBytes()
+287:                     val buffer = ByteBuffer.allocateDirect(bytes.size).apply {
+288:                         order(ByteOrder.nativeOrder())
+289:                         put(bytes)
+290:                         rewind()
+291:                     }
+292:                     buffer
+293:                 }
+294:             } catch (e2: Exception) {
+295:                 null
+296:             }
+297:         }
+337:             interpreter = null
+338:             gpuDelegate?.close()
+339:             gpuDelegate = null
+340:         } catch (e: Exception) {
+341:             Log.e(TAG, "Error cerrando AudioClassifier: ${e.message}")
+342:         }
+343:     }
+
+=== END CASE C028
+
+=== CASE C029
+Model file: app/src/main/assets/model.tflite
+
+MODEL CONTRACT (read from the binary):
+{"inputs": [{"shape": [1, 320, 320, 3], "dtype": "float32", "q": [0.0, 0]}], "outputs": [{"shape": [1, 8], "dtype": "float32", "q": [0.0, 0]}]}
+
+SOURCE EXCERPTS (line numbers from the file):
+// FILE app/src/main/java/com/trbear9/internal/TFService.kt
+10: import org.tensorflow.lite.support.common.ops.NormalizeOp
+11: import org.tensorflow.lite.support.image.ImageProcessor
+12: import org.tensorflow.lite.support.image.TensorImage
+13: import org.tensorflow.lite.support.image.ops.ResizeOp
+14: 
+15: object TFService {
+16:     val labels = listOf("Aluvial", "Andosol", "Humus", "Kapur", "Laterit", "Pasir")
+17:     val soils = mapOf(
+18:             "Aluvial" to SoilParameters.ALLUVIAL,
+19:             "Andosol" to SoilParameters.ANDOSOL,
+23:             "Pasir" to SoilParameters.PASIR)
+24:     var model: CompiledModel? = null
+25:     fun load(context: Context){
+26:         model = CompiledModel.create(context.assets, "model.tflite")
+27:     }
+28:     fun predict(bitmap: Bitmap): FloatArray {
+29:         // Preallocate input/output buffers
+34:         val tensorImage = TensorImage(DataType.FLOAT32)
+35:         tensorImage.load(bitmap)
+36:         val image = ImageProcessor.Builder()
+37:             .add(ResizeOp(320, 320, ResizeOp.ResizeMethod.BILINEAR))
+38:             .build()
+39:             .process(tensorImage)
+40: 
+41:         val buffer = image.buffer
+42:         buffer.rewind()
+43:         val floatArray = FloatArray(buffer.remaining() / 4)
+44:         buffer.asFloatBuffer().get(floatArray)
+45: 
+46:         Log.d("TensorDebug", "Shape = ${tensorImage.tensorBuffer.shape.contentToString()}")
+51:         // Fill the first input
+52:         inputBuffers[0].writeFloat(floatArray)
+53:         // Invoke
+54:         model!!.run(inputBuffers, outputBuffers)
+55:         // Read the output
+56:         val outputFloatArray = outputBuffers[0].readFloat()
+57: 
+72:         for (i in 0..prediction.size - 1) {
+73:             if (prediction[i]> max) {
+74:                 max = prediction[i]
+75:                 soil = labels[i]
+76:             }
+77:         }
+78:         return Pair(soil, max)
+81:     fun getPredictions(prediction: FloatArray): List<Pair<String, Float>> {
+82:         val predictions = mutableListOf<Pair<String, Float>>()
+83:         for (i in 0..prediction.size - 1) {
+84:             predictions.add(Pair(labels[i], prediction[i]))
+85:         }
+86:         return predictions
+87:     }
+
+=== END CASE C029
+
+=== CASE C030
+Model file: app/src/main/assets/model_with_softmax.tflite
+
+MODEL CONTRACT (read from the binary):
+{"inputs": [{"shape": [1, 50], "dtype": "int32", "q": [0.0, 0]}], "outputs": [{"shape": [1, 11], "dtype": "float32", "q": [0.0, 0]}]}
+
+SOURCE EXCERPTS (line numbers from the file):
+// FILE app/src/main/java/com/example/tfliteapp/TextClassifier.kt
+8: 
+9:     private lateinit var interpreter: Interpreter
+10:     private lateinit var vocab: Map<String, Int>
+11:     private lateinit var labels: List<String>
+12: 
+13:     fun initialize(context: Context) {
+14:         val model = FileUtil.loadMappedFile(context, "model_with_softmax.tflite")
+15:         interpreter = Interpreter(model)
+16:         vocab = loadVocab(context)
+17:         labels = loadLabels(context)
+18:     }
+19: 
+20:     private fun loadVocab(context: Context): Map<String, Int> {
+23:         }
+24:     }
+25: 
+26:     private fun loadLabels(context: Context): List<String> {
+27:         return context.assets.open("labels.txt").bufferedReader().readLines()
+28:     }
+29: 
+30:     fun predict(text: String): String {
+31:         val input = preprocess(text, vocab)
+32:         val output = Array(1) { FloatArray(labels.size) }
+33:         interpreter.run(arrayOf(input), output)
+34:         val probs = output[0]
+35: 
+36:         // Zip labels with probabilities and sort
+37:         val sorted = labels.zip(probs.toList())
+38:             .sortedByDescending { it.second }
+39: 
+40:         // Format as string: each line "label: 92.34%"
+51:             .split(" ")
+52:         val unk = vocab["[UNK]"] ?: 0
+53:         val indices = tokens.map { vocab[it] ?: unk }
+54:         val padded = IntArray(maxLen)
+55:         for (i in indices.indices.take(maxLen)) {
+56:             padded[i] = indices[i]
+57:         }
+
+=== END CASE C030

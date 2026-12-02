@@ -1,0 +1,832 @@
+You are an annotator in a software engineering research study. You label whether the source code of an Android app agrees with the input/output contract of the on-device ML model it loads. Follow the codebook exactly. Judge only from the material shown. Use an empty `elements` list and a null `effect` unless the verdict is `inconsistent`.
+
+CODEBOOK
+# Codebook: model–code contract consistency (v1.0, frozen before labelling)
+
+Each case shows (a) the contract of an on-device model as read from the model binary at one commit
+(input/output tensor shapes, dtypes, quantization) and (b) excerpts of the Android source files that
+load that model at the same commit. Label the case on the dimensions below. Judge only from what is
+shown; when the excerpt does not show enough, use `cannot_tell`.
+
+## D1. Verdict (required)
+- `consistent` — every hard-coded assumption visible in the code agrees with the model contract.
+- `inconsistent` — at least one hard-coded assumption contradicts the contract, so inference would
+  throw, read the wrong memory, or produce wrongly interpreted output (e.g., 4 classes but 1 label).
+- `adaptive` — the code reads the relevant shapes/dtypes from the interpreter at runtime
+  (e.g., `getInputTensor(0).shape()`), so it adapts to the model; no contradicting literal remains.
+- `cannot_tell` — the excerpt is insufficient, or the code shown does not use this model.
+
+## D2. Contract element at fault (only when D1 = inconsistent; choose all that apply)
+- `input_shape` — input size/resolution or element count differs (buffer size, resize target, array dims).
+- `input_dtype` — element type or bytes per element differ (e.g., float32 buffer for a uint8 model).
+- `quantization` — scale/zero-point assumptions differ (e.g., float normalization fed to an int8 model).
+- `output_shape` — output array shape or element count differs.
+- `output_dtype` — output element type differs.
+- `label_count` — number of labels differs from the number of output classes (±1 for a background class is allowed).
+- `tensor_count` — number of input/output tensors differs from what the code passes.
+- `other` — describe in the note.
+
+## D3. Expected runtime effect (only when D1 = inconsistent)
+- `crash` — an exception escapes and would crash or abort the feature.
+- `silent_degradation` — the error is caught and the app falls back, or results are silently wrong.
+- `unclear`
+
+## D4. Note
+One sentence citing the line(s) that justify the label.
+
+## Worked examples
+1. Model input [1,224,224,3] float32. Code: `allocateDirect(4*224*224*3)`, `ResizeOp(224,224)`,
+   output `Array(1){FloatArray(1001)}`; model output [1,1001]. → D1 consistent.
+2. Model output [1,192] float32. Code: `val out = Array(1){FloatArray(128)}; interp.run(buf, out)`
+   inside `try { … } catch (e: Exception) { fallback() }`. → D1 inconsistent, D2 output_shape,
+   D3 silent_degradation.
+3. Model input [1,320,320,3] uint8. Code: `val shape = interpreter.getInputTensor(0).shape()` and the
+   buffer is sized from `shape`. → D1 adaptive.
+4. Model output [1,4]. Code loads `labels.txt` with 1 line and indexes `labels[argmax]`. → D1
+   inconsistent, D2 label_count, D3 crash.
+5. Excerpt shows only an import and a file name string; no buffer, array or resize code. → cannot_tell.
+
+
+ANSWER FORMAT (strict)
+Label every case below independently. Reply with ONE code block and nothing else. Inside it, write exactly one JSON object per line, one line per case, in the order given, with these keys:
+{"case_id": "C001", "verdict": "consistent|inconsistent|adaptive|cannot_tell", "elements": [], "effect": null, "note": "one sentence citing the lines"}
+`elements` uses only: input_shape, input_dtype, quantization, output_shape, output_dtype, label_count, tensor_count, other. `effect` is one of crash, silent_degradation, unclear, or null. Do not use tools, web search, or outside knowledge of these repositories.
+
+BATCH 06: 10 cases (C071 to C080)
+
+=== CASE C071
+Model file: android/app/src/main/assets/model/video_model.tflite
+
+MODEL CONTRACT (read from the binary):
+{"inputs": [{"shape": [1, 20, 126], "dtype": "float32", "q": [0.0, 0]}], "outputs": [{"shape": [1, 39], "dtype": "float32", "q": [0.0, 0]}]}
+
+SOURCE EXCERPTS (line numbers from the file):
+// FILE android/app/src/main/kotlin/com/example/signbride/MainActivity.kt
+26:                         try {
+27:                             loadVideoModel()
+28:                             result.success("Video model loaded")
+29:                         } catch (e: Exception) {
+30:                             result.error("LOAD_ERROR", e.message, null)
+31:                         }
+32:                     }
+35:                         try {
+36:                             loadPictureModel()
+37:                             result.success("Picture model loaded")
+38:                         } catch (e: Exception) {
+39:                             result.error("LOAD_ERROR", e.message, null)
+40:                         }
+41:                     }
+44:                         try {
+45:                             val input = call.argument<List<List<List<Double>>>>("input")!!
+46:                             result.success(runVideoInference(input))
+47:                         } catch (e: Exception) {
+48:                             result.error("INFERENCE_ERROR", e.message, null)
+49:                         }
+50:                     }
+53:                         try {
+54:                             val input = call.argument<List<List<Double>>>("input")!!
+55:                             result.success(runPictureInference(input))
+56:                         } catch (e: Exception) {
+57:                             result.error("INFERENCE_ERROR", e.message, null)
+58:                         }
+59:                     }
+67:         val options = Interpreter.Options().apply {
+68:             setNumThreads(4)
+69:         }
+70:         val model = loadModelFile(this, "video_model.tflite")
+71:         interpreter = Interpreter(model, options)
+72:     }
+73: 
+91:     }
+92: 
+93:     private fun runVideoInference(input: List<List<List<Double>>>): List<Double> {
+94:         val inputArray = Array(1) {
+95:             Array(20) { i ->
+96:                 FloatArray(126) { j ->
+97:                     input[0][i][j].toFloat()
+98:                 }
+99:             }
+100:         }
+101:         val outputArray = Array(1) { FloatArray(39) }
+102:         interpreter!!.run(inputArray, outputArray)
+103:         return outputArray[0].map { it.toDouble() }
+104:     }
+105: 
+106:     private fun runPictureInference(input: List<List<Double>>): List<Double> {
+107:         val inputArray = Array(1) {
+108:             FloatArray(63) { i ->
+109:                 input[0][i].toFloat()
+110:             }
+111:         }
+112:         val outputArray = Array(1) { FloatArray(31) }
+113:         interpreter!!.run(inputArray, outputArray)
+114:         return outputArray[0].map { it.toDouble() }
+115:     }
+116: 
+
+=== END CASE C071
+
+=== CASE C072
+Model file: app/src/main/ml/lite-model_movenet_singlepose_lightning_tflite_int8_4.tflite
+
+MODEL CONTRACT (read from the binary):
+{"inputs": [{"shape": [1, 192, 192, 3], "dtype": "uint8", "q": [0.0, 0]}], "outputs": [{"shape": [1, 1, 17, 3], "dtype": "float32", "q": [0.0, 0]}]}
+
+SOURCE EXCERPTS (line numbers from the file):
+// FILE app/src/main/java/sensors_in_paradise/sonar/screen_recording/camera/pose_estimation/MoveNet.kt
+24: import org.tensorflow.lite.support.common.FileUtil
+25: import org.tensorflow.lite.support.image.ImageProcessor
+26: import org.tensorflow.lite.support.image.TensorImage
+27: import org.tensorflow.lite.support.image.ops.ResizeOp
+28: import org.tensorflow.lite.support.image.ops.ResizeWithCropOrPadOp
+29: import org.tensorflow.lite.support.tensorbuffer.TensorBuffer
+30: import sensors_in_paradise.sonar.screen_recording.camera.pose_estimation.data.*
+59:         private const val LIGHTNING_F16_FILENAME =
+60:             "lite-model_movenet_singlepose_lightning_tflite_float16_4.tflite"
+61:         private const val LIGHTNING_I8_FILENAME =
+62:             "lite-model_movenet_singlepose_lightning_tflite_int8_4.tflite"
+63:         private const val THUNDER_F16_FILENAME =
+64:             "lite-model_movenet_singlepose_thunder_tflite_float16_4.tflite"
+65:         private const val THUNDER_I8_FILENAME =
+90:                     modelType,
+91:                     gpuDelegate
+92:                 )
+93:             } catch (_: Exception) {
+94:                 MoveNet(
+95:                     Interpreter(modelFile, Interpreter.Options()),
+96:                     modelType,
+106: 
+107:     private var cropRegion: RectF? = null
+108:     private var lastInferenceTimeNanos: Long = -1
+109:     private val inputWidth = interpreter.getInputTensor(0).shape()[1]
+110:     private val inputHeight = interpreter.getInputTensor(0).shape()[2]
+111:     private var outputShape: IntArray = interpreter.getOutputTensor(0).shape()
+112: 
+113:     @Suppress("LongMethod")
+114:     override fun estimatePoses(bitmap: Bitmap): List<Person> {
+140:                 null
+141:             )
+142:             val inputTensor = processInputImage(detectBitmap, inputWidth, inputHeight)
+143:             val outputTensor = TensorBuffer.createFixedSize(outputShape, DataType.FLOAT32)
+144:             val widthRatio = detectBitmap.width.toFloat() / inputWidth
+145:             val heightRatio = detectBitmap.height.toFloat() / inputHeight
+146: 
+147:             val positions = mutableListOf<Float>()
+148: 
+149:             inputTensor?.let { input ->
+150:                 interpreter.run(input.buffer, outputTensor.buffer.rewind())
+151:                 val output = outputTensor.floatArray
+152:                 for (idx in 0 until numKeyPoints) {
+153:                     val x = output[idx * 3 + 1] * inputWidth * widthRatio
+170:                 }
+171:             }
+172:             val matrix = Matrix()
+173:             val points = positions.toFloatArray()
+174: 
+175:             matrix.postTranslate(rect.left, rect.top)
+176:             matrix.mapPoints(points)
+207:         val size = if (height > width) width else height
+208:         val imageProcessor = ImageProcessor.Builder().apply {
+209:             add(ResizeWithCropOrPadOp(size, size))
+210:             add(ResizeOp(inputWidth, inputHeight, ResizeOp.ResizeMethod.BILINEAR))
+211:         }.build()
+212:         val tensorImage = TensorImage(DataType.UINT8)
+213:         tensorImage.load(bitmap)
+
+=== END CASE C072
+
+=== CASE C073
+Model file: models/facenet.tflite
+
+MODEL CONTRACT (read from the binary):
+{"inputs": [{"shape": [1, 160, 160, 3], "dtype": "float32", "q": [0.0, 0]}], "outputs": [{"shape": [1, 512], "dtype": "float32", "q": [0.0, 0]}]}
+
+SOURCE EXCERPTS (line numbers from the file):
+// FILE app/src/main/java/org/tensorflow/lite/examples/detection/DetectorActivity.java
+31: import android.media.ImageReader.OnImageAvailableListener;
+32: import android.os.Bundle;
+33: import android.os.SystemClock;
+34: import android.util.Size;
+35: import android.util.TypedValue;
+36: import android.view.LayoutInflater;
+37: import android.view.View;
+69: 
+70: 
+71:   // FaceNet
+72: //  private static final int TF_OD_API_INPUT_SIZE = 160;
+73: //  private static final boolean TF_OD_API_IS_QUANTIZED = false;
+74: //  private static final String TF_OD_API_MODEL_FILE = "facenet.tflite";
+75: //  //private static final String TF_OD_API_MODEL_FILE = "facenet_hiroki.tflite";
+76: 
+77:   // MobileFaceNet
+78:   private static final int TF_OD_API_INPUT_SIZE = 112;
+79:   private static final boolean TF_OD_API_IS_QUANTIZED = false;
+80:   private static final String TF_OD_API_MODEL_FILE = "mobile_face_net.tflite";
+81: 
+87:   private static final float MINIMUM_CONFIDENCE_TF_OD_API = 0.5f;
+88:   private static final boolean MAINTAIN_ASPECT = false;
+89: 
+90:   private static final Size DESIRED_PREVIEW_SIZE = new Size(640, 480);
+91:   //private static final int CROP_SIZE = 320;
+92:   //private static final Size CROP_SIZE = new Size(320, 320);
+93: 
+94: 
+95:   private static final boolean SAVE_PREVIEW_BITMAP = false;
+96:   private static final float TEXT_SIZE_DIP = 10;
+97:   OverlayView trackingOverlay;
+98:   private Integer sensorOrientation;
+99: 
+171:   }
+172: 
+173:   @Override
+174:   public void onPreviewSizeChosen(final Size size, final int rotation) {
+175:     final float textSizePx =
+176:             TypedValue.applyDimension(
+177:                     TypedValue.COMPLEX_UNIT_DIP, TEXT_SIZE_DIP, getResources().getDisplayMetrics());
+178:     borderedText = new BorderedText(textSizePx);
+179:     borderedText.setTypeface(Typeface.MONOSPACE);
+180: 
+181:     tracker = new MultiBoxTracker(this);
+187:                       getAssets(),
+188:                       TF_OD_API_MODEL_FILE,
+189:                       TF_OD_API_LABELS_FILE,
+190:                       TF_OD_API_INPUT_SIZE,
+191:                       TF_OD_API_IS_QUANTIZED);
+192:       //cropSize = TF_OD_API_INPUT_SIZE;
+193:     } catch (final IOException e) {
+194:       e.printStackTrace();
+195:       LOGGER.e(e, "Exception initializing classifier!");
+196:       Toast toast =
+225:     croppedBitmap = Bitmap.createBitmap(cropW, cropH, Config.ARGB_8888);
+226: 
+227:     portraitBmp = Bitmap.createBitmap(targetW, targetH, Config.ARGB_8888);
+228:     faceBmp = Bitmap.createBitmap(TF_OD_API_INPUT_SIZE, TF_OD_API_INPUT_SIZE, Config.ARGB_8888);
+229: 
+230:     frameToCropTransform =
+231:             ImageUtils.getTransformationMatrix(
+324:   }
+325: 
+326:   @Override
+327:   protected Size getDesiredPreviewFrameSize() {
+328:     return DESIRED_PREVIEW_SIZE;
+329:   }
+330: 
+331:   // Which detection model to use: by default uses Tensorflow Object Detection API frozen
+505: 
+506:         // translates portrait to origin and scales to fit input inference size
+507:         //cv.drawRect(faceBB, paint);
+508:         float sx = ((float) TF_OD_API_INPUT_SIZE) / faceBB.width();
+509:         float sy = ((float) TF_OD_API_INPUT_SIZE) / faceBB.height();
+510:         Matrix matrix = new Matrix();
+511:         matrix.postTranslate(-faceBB.left, -faceBB.top);
+512:         matrix.postScale(sx, sy);
+
+=== END CASE C073
+
+=== CASE C074
+Model file: app/src/main/assets/yolov5s.onnx
+
+MODEL CONTRACT (read from the binary):
+{"inputs": [{"shape": [1, 3, 640, 640], "dtype": "1"}], "outputs": [{"shape": [1, 25200, 9], "dtype": "1"}]}
+
+SOURCE EXCERPTS (line numbers from the file):
+// FILE app/src/main/java/com/example/myapplication/ai/YoloV5OnnxDetector.kt
+24: 
+25:     private val env: OrtEnvironment = OrtEnvironment.getEnvironment()
+26:     private val session: OrtSession
+27:     private val labels: List<String>
+28: 
+29:     init {
+30:         val modelBytes = context.assets.open("yolov5s.onnx").readBytes()
+31:         session = env.createSession(modelBytes)
+32:         labels = context.assets.open("labels.txt").bufferedReader().readLines()
+33:     }
+34: 
+35:     private fun argmax(arr: FloatArray): Int {
+58: 
+59:             if (classProb < 0.20f) continue
+60: 
+61:             val rawLabel = labels.getOrElse(classId) { "unknown" }
+62:             val label = rawLabel.lowercase()
+63: 
+64:             // din data.yaml: ['green', 'pedestrian Traffic Light', 'red', 'signal-light']
+88:     }
+89: 
+90:     private fun toTensor(bmp: Bitmap): OnnxTensor {
+91:         val inputSize = 640
+92:         val arr = FloatArray(3 * inputSize * inputSize)
+93: 
+94:         var idx = 0
+95:         for (y in 0 until inputSize) {
+96:             for (x in 0 until inputSize) {
+97:                 val p = bmp.getPixel(x, y)
+98: 
+99:                 val r = ((p shr 16) and 0xFF) / 255f
+102: 
+103: // NCHW: R, G, B
+104:                 arr[idx] = r
+105:                 arr[idx + inputSize * inputSize] = g
+106:                 arr[idx + 2 * inputSize * inputSize] = b
+107: 
+108: 
+109:                 idx++
+110:             }
+111:         }
+112: 
+113:         val shape = longArrayOf(1, 3, inputSize.toLong(), inputSize.toLong())
+114:         return OnnxTensor.createTensor(env, java.nio.FloatBuffer.wrap(arr), shape)
+115:     }
+116: 
+117:     fun detectTrafficLight(original: Bitmap): LightState {
+118:         val inputSize = 640
+119:         val resized = Bitmap.createScaledBitmap(original, inputSize, inputSize, true)
+120: 
+121:         val results = session.run(mapOf("images" to toTensor(resized)))
+122:         val output = results[0].value as Array<Array<FloatArray>>
+123:         val detections = parseDetections(output[0])
+124: 
+191:         // Pas de eșantionare (nu luăm fiecare pixel ca să nu omorâm performanța)
+192:         val sampleStep = max(1, min(w, h) / 30)
+193: 
+194:         val hsv = FloatArray(3)
+195: 
+196:         fun countColor(
+197:             yStartFrac: Float,
+
+=== END CASE C074
+
+=== CASE C075
+Model file: app/src/main/assets/models/objects.onnx
+
+MODEL CONTRACT (read from the binary):
+{"inputs": [{"shape": [-1, 3, 224, 224], "dtype": "1"}], "outputs": [{"shape": [-1, 1000], "dtype": "1"}]}
+
+SOURCE EXCERPTS (line numbers from the file):
+// FILE app/src/main/java/com/lumio/gallery/data/SmartModels.kt
+25: 
+26: internal class SmartModels(private val context: Context) : AutoCloseable {
+27:     private val environment = OrtEnvironment.getEnvironment()
+28:     private val classifier = lazy { session("objects.onnx") }
+29:     private val detector = lazy { session("detect.onnx") }
+30:     private val embedder = lazy { session("faces.onnx") }
+31:     private val labels by lazy {
+32:         context.assets.open("models/objects.txt").bufferedReader().useLines { lines ->
+33:             lines.map { it.substringAfter(' ') }.toList()
+34:         }
+71:         read: (OrtSession.Result) -> T
+72:     ): T {
+73:         val area = image.width * image.height
+74:         val pixels = IntArray(area)
+75:         image.getPixels(pixels, 0, image.width, 0, 0, image.width, image.height)
+76:         val input = FloatArray(area * 3)
+77:         val means = floatArrayOf(0.485f, 0.456f, 0.406f)
+78:         val deviations = floatArrayOf(0.229f, 0.224f, 0.225f)
+79:         for (channel in 0..2) {
+86:         }
+87:         val shape = longArrayOf(1, 3, image.height.toLong(), image.width.toLong())
+88:         return OnnxTensor.createTensor(environment, FloatBuffer.wrap(input), shape).use { tensor ->
+89:             session.run(mapOf(session.inputNames.single() to tensor)).use(read)
+90:         }
+91:     }
+92: 
+102:             val weights = scores.map { exp((it - peak).toDouble()) }
+103:             val total = weights.sum()
+104:             val classes = scores.indices.sortedByDescending { scores[it] }.take(4).filter { weights[it] / total >= 0.12 }
+105:             val words = classes.flatMap { id -> objectTerms(id, labels[id]) }.toMutableList()
+106:             if (words.isNotEmpty()) dominantColor(crop)?.let(words::add)
+107:             return words.distinct().joinToString(" ")
+108:         } finally {
+120:                     val text = api.getUTF8Text().orEmpty().trim()
+121:                     continuation.resume(if (api.meanConfidence() >= 40) text.take(12000) else "")
+122:                 }
+123:             } catch (e: Exception) {
+124:                 continuation.resumeWithException(e)
+125:             } finally {
+126:                 api.clear()
+141:             input.recycle()
+142:         }
+143:         return detections.mapNotNull { face ->
+144:             val matrix = faceAlignment(face.landmarks.map { it / scale }.toFloatArray()) ?: return@mapNotNull null
+145:             val aligned = Bitmap.createBitmap(112, 112, Bitmap.Config.ARGB_8888)
+146:             try {
+147:                 Canvas(aligned).drawBitmap(source, matrix, filtered)
+151:                     val box = face.box
+152:                     IndexedFace(
+153:                         RectF(box.left / width, box.top / height, box.right / width, box.bottom / height),
+154:                         FloatArray(vector.size) { vector[it] / norm }
+155:                     )
+156:                 } else null
+157:             } finally {
+171: private val filtered = Paint(Paint.FILTER_BITMAP_FLAG)
+172: 
+173: private fun floats(tensor: OnnxTensor): FloatArray = tensor.floatBuffer.let { buffer ->
+174:     FloatArray(buffer.remaining()).also { buffer.get(it) }
+175: }
+176: 
+177: private fun dominantColor(image: Bitmap): String? {
+178:     val counts = mutableMapOf<String, Int>()
+179:     val hsv = FloatArray(3)
+180:     for (y in 56 until 168 step 3) for (x in 42 until 182 step 3) {
+181:         Color.colorToHSV(image.getPixel(x, y), hsv)
+182:         val (hue, saturation, brightness) = hsv
+224:                 (cx - halfWidth).coerceAtLeast(0f), (cy - halfHeight).coerceAtLeast(0f),
+225:                 (cx + halfWidth).coerceAtMost(width), (cy + halfHeight).coerceAtMost(height)
+226:             )
+227:             val landmarks = FloatArray(10) { j -> (points[i * 10 + j] + if (j % 2 == 0) x else y) * stride }
+228:             candidates.add(FaceDetection(box, confidence, landmarks))
+229:         }
+230:     }
+
+=== END CASE C075
+
+=== CASE C076
+Model file: android/app/src/main/assets/yolov4-416-fp32.tflite
+
+MODEL CONTRACT (read from the binary):
+{"inputs": [{"shape": [1, 416, 416, 3], "dtype": "float32", "q": [0.0, 0]}], "outputs": [{"shape": [1, 2535, 4], "dtype": "float32", "q": [0.0, 0]}, {"shape": [1, 2535, 80], "dtype": "float32", "q": [0.0, 0]}]}
+
+SOURCE EXCERPTS (line numbers from the file):
+// FILE android/app/src/main/java/org/tensorflow/lite/examples/detection/DetectorActivity.java
+28: import android.media.ImageReader.OnImageAvailableListener;
+29: import android.os.SystemClock;
+30: import android.util.Log;
+31: import android.util.Size;
+32: import android.util.TypedValue;
+33: import android.widget.Toast;
+34: 
+52: public class DetectorActivity extends CameraActivity implements OnImageAvailableListener {
+53:     private static final Logger LOGGER = new Logger();
+54: 
+55:     private static final int TF_OD_API_INPUT_SIZE = 416;
+56:     private static final boolean TF_OD_API_IS_QUANTIZED = false;
+57:     private static final String TF_OD_API_MODEL_FILE = "yolov4-416-fp32.tflite";
+58: 
+59:     private static final String TF_OD_API_LABELS_FILE = "file:///android_asset/coco.txt";
+60: 
+61:     private static final DetectorMode MODE = DetectorMode.TF_OD_API;
+62:     private static final float MINIMUM_CONFIDENCE_TF_OD_API = 0.5f;
+63:     private static final boolean MAINTAIN_ASPECT = false;
+64:     private static final Size DESIRED_PREVIEW_SIZE = new Size(640, 480);
+65:     private static final boolean SAVE_PREVIEW_BITMAP = false;
+66:     private static final float TEXT_SIZE_DIP = 10;
+67:     OverlayView trackingOverlay;
+68:     private Integer sensorOrientation;
+69: 
+86:     private BorderedText borderedText;
+87: 
+88:     @Override
+89:     public void onPreviewSizeChosen(final Size size, final int rotation) {
+90:         final float textSizePx =
+91:                 TypedValue.applyDimension(
+92:                         TypedValue.COMPLEX_UNIT_DIP, TEXT_SIZE_DIP, getResources().getDisplayMetrics());
+93:         borderedText = new BorderedText(textSizePx);
+94:         borderedText.setTypeface(Typeface.MONOSPACE);
+95: 
+96:         tracker = new MultiBoxTracker(this);
+97: 
+98:         int cropSize = TF_OD_API_INPUT_SIZE;
+99: 
+100:         try {
+101:             detector =
+108: //                    getAssets(),
+109: //                    TF_OD_API_MODEL_FILE,
+110: //                    TF_OD_API_LABELS_FILE,
+111: //                    TF_OD_API_INPUT_SIZE,
+112: //                    TF_OD_API_IS_QUANTIZED);
+113:             cropSize = TF_OD_API_INPUT_SIZE;
+114:         } catch (final IOException e) {
+115:             e.printStackTrace();
+116:             LOGGER.e(e, "Exception initializing classifier!");
+117:             Toast toast =
+129: 
+130:         LOGGER.i("Initializing at size %dx%d", previewWidth, previewHeight);
+131:         rgbFrameBitmap = Bitmap.createBitmap(previewWidth, previewHeight, Config.ARGB_8888);
+132:         croppedBitmap = Bitmap.createBitmap(cropSize, cropSize, Config.ARGB_8888);
+133: 
+134:         frameToCropTransform =
+135:                 ImageUtils.getTransformationMatrix(
+136:                         previewWidth, previewHeight,
+137:                         cropSize, cropSize,
+138:                         sensorOrientation, MAINTAIN_ASPECT);
+139: 
+140:         cropToFrameTransform = new Matrix();
+244:     }
+245: 
+246:     @Override
+247:     protected Size getDesiredPreviewFrameSize() {
+248:         return DESIRED_PREVIEW_SIZE;
+249:     }
+250: 
+251:     // Which detection model to use: by default uses Tensorflow Object Detection API frozen
+// FILE android/app/src/main/java/org/tensorflow/lite/examples/detection/MainActivity.java
+61:         });
+62:         this.sourceBitmap = Utils.getBitmapFromAsset(MainActivity.this, "kite.jpg");
+63: 
+64:         this.cropBitmap = Utils.processBitmap(sourceBitmap, TF_OD_API_INPUT_SIZE);
+65: 
+66:         this.imageView.setImageBitmap(cropBitmap);
+67: 
+70: 
+71:     private static final Logger LOGGER = new Logger();
+72: 
+73:     public static final int TF_OD_API_INPUT_SIZE = 416;
+74: 
+75:     private static final boolean TF_OD_API_IS_QUANTIZED = false;
+76: 
+77:     private static final String TF_OD_API_MODEL_FILE = "yolov4-416-fp32.tflite";
+78: 
+79:     private static final String TF_OD_API_LABELS_FILE = "file:///android_asset/coco.txt";
+80: 
+99:     private ImageView imageView;
+100: 
+101:     private void initBox() {
+102:         previewHeight = TF_OD_API_INPUT_SIZE;
+103:         previewWidth = TF_OD_API_INPUT_SIZE;
+104:         frameToCropTransform =
+105:                 ImageUtils.getTransformationMatrix(
+106:                         previewWidth, previewHeight,
+107:                         TF_OD_API_INPUT_SIZE, TF_OD_API_INPUT_SIZE,
+108:                         sensorOrientation, MAINTAIN_ASPECT);
+109: 
+110:         cropToFrameTransform = new Matrix();
+115:         trackingOverlay.addCallback(
+116:                 canvas -> tracker.draw(canvas));
+117: 
+118:         tracker.setFrameConfiguration(TF_OD_API_INPUT_SIZE, TF_OD_API_INPUT_SIZE, sensorOrientation);
+119: 
+120:         try {
+121:             detector =
+124:                             TF_OD_API_MODEL_FILE,
+125:                             TF_OD_API_LABELS_FILE,
+126:                             TF_OD_API_IS_QUANTIZED);
+127:         } catch (final IOException e) {
+128:             e.printStackTrace();
+129:             LOGGER.e(e, "Exception initializing classifier!");
+130:             Toast toast =
+
+=== END CASE C076
+
+=== CASE C077
+Model file: app/src/main/assets/ei-model.tflite
+
+MODEL CONTRACT (read from the binary):
+{"inputs": [{"shape": [1, 600], "dtype": "int8", "q": [0.3494407832622528, -59]}], "outputs": [{"shape": [1, 2], "dtype": "int8", "q": [0.00390625, -128]}]}
+
+SOURCE EXCERPTS (line numbers from the file):
+// FILE app/src/main/java/com/example/respmonitor/processing/PositionClassifier.kt
+27:     fun classify(sensorData: FloatArray): ClassificationResult {
+28:         val fixedData = when {
+29:             sensorData.size > 600 -> sensorData.copyOfRange(0, 600)
+30:             sensorData.size < 600 -> FloatArray(600).apply { sensorData.copyInto(this) }
+31:             else -> sensorData
+32:         }
+33: 
+34:         val inputTensor = interpreter.getInputTensor(0)
+35:         val inScale = inputTensor.quantizationParams().scale
+36:         val inZeroPoint = inputTensor.quantizationParams().zeroPoint
+37: 
+38:         val inputBuffer = ByteBuffer.allocateDirect(600).apply {
+39:             order(ByteOrder.nativeOrder())
+40:             rewind()
+41:         }
+47:         }
+48:         inputBuffer.rewind()
+49: 
+50:         val outputTensor = interpreter.getOutputTensor(0)
+51:         val outScale = outputTensor.quantizationParams().scale
+52:         val outZeroPoint = outputTensor.quantizationParams().zeroPoint
+53: 
+54:         val outputBuffer = ByteBuffer.allocateDirect(2).apply {
+55:             order(ByteOrder.nativeOrder())
+56:             rewind()
+57:         }
+58: 
+59:         try {
+60:             interpreter.run(inputBuffer, outputBuffer)
+61:         } catch (e: Exception) {
+62:             return ClassificationResult("error", 0f, 0f, 0f)
+63:         }
+64: 
+74:     }
+75: 
+76:     private fun loadModelFile(context: Context): MappedByteBuffer {
+77:         val fileDescriptor = context.assets.openFd("ei-model.tflite")
+78:         val inputStream = FileInputStream(fileDescriptor.fileDescriptor)
+79:         val fileChannel = inputStream.channel
+80:         val startOffset = fileDescriptor.startOffset
+
+=== END CASE C077
+
+=== CASE C078
+Model file: app/src/main/assets/model_unquant_11.tflite
+
+MODEL CONTRACT (read from the binary):
+{"inputs": [{"shape": [1, 224, 224, 3], "dtype": "float32", "q": [0.0, 0]}], "outputs": [{"shape": [1, 7], "dtype": "float32", "q": [0.0, 0]}]}
+
+SOURCE EXCERPTS (line numbers from the file):
+// FILE app/src/main/java/it/lavorodigruppo/snapchess/tfliteUtils/ImageClassifier.kt
+8: import org.tensorflow.lite.support.common.ops.NormalizeOp
+9: import org.tensorflow.lite.support.image.ImageProcessor
+10: import org.tensorflow.lite.support.image.TensorImage
+11: import org.tensorflow.lite.support.image.ops.ResizeOp
+12: import org.tensorflow.lite.support.tensorbuffer.TensorBuffer
+13: import java.io.FileInputStream
+14: import java.nio.MappedByteBuffer
+17: class ImageClassifier(context: Context) {
+18: 
+19:     private val interpreter: Interpreter
+20:     private val labels: List<String>
+21:     private val imageProcessor: ImageProcessor
+22:     private val inputImageWidth: Int
+23:     private val inputImageHeight: Int
+24: 
+25:     init {
+26:         val modelBuffer = loadModelFile(context, "model_unquant_11.tflite")
+27:         interpreter = Interpreter(modelBuffer)
+28: 
+29:         val rawLabels = FileUtil.loadLabels(context, "labels.txt")
+30: 
+31:         labels = rawLabels.map { label ->
+32:             label.split(" ").last()
+33:         }
+34: 
+35:         val inputTensor = interpreter.getInputTensor(0)
+36:         val inputShape = inputTensor.shape()
+37:         inputImageHeight = inputShape[1]
+38:         inputImageWidth = inputShape[2]
+41:         val stddev = 255.0f
+42: 
+43:         imageProcessor = ImageProcessor.Builder()
+44:             .add(ResizeOp(inputImageHeight, inputImageWidth, ResizeOp.ResizeMethod.BILINEAR))
+45:             .add(NormalizeOp(mean, stddev))
+46:             .build()
+47:     }
+65: 
+66:         val inputBuffer = tensorImage.buffer
+67: 
+68:         val outputTensor = interpreter.getOutputTensor(0)
+69:         val outputShape = outputTensor.shape()
+70:         val outputBuffer = TensorBuffer.createFixedSize(outputShape, DataType.FLOAT32)
+71: 
+72:         interpreter.run(inputBuffer, outputBuffer.buffer.rewind())
+73: 
+74:         val probabilities = outputBuffer.floatArray
+75:         var maxProb = -1f
+81:             }
+82:         }
+83: 
+84:         return if (maxIndex != -1) labels[maxIndex] else "Unknown"
+85:     }
+86: }
+
+=== END CASE C078
+
+=== CASE C079
+Model file: app/src/main/assets/ocr_model.tflite
+
+MODEL CONTRACT (read from the binary):
+{"inputs": [{"shape": [1, 28, 28, 1], "dtype": "float32", "q": [0.0, 0]}], "outputs": [{"shape": [1, 47], "dtype": "float32", "q": [0.0, 0]}]}
+
+SOURCE EXCERPTS (line numbers from the file):
+// FILE app/src/main/java/com/akilisoft/myapplication/TextRecognizer.java
+20: public class TextRecognizer {
+21: 
+22:     private final Interpreter interpreter;
+23:     private final List<String> labels;
+24:     private static final int INPUT_SIZE = 28;
+25:     private static final int PIXEL_SIZE = 1;
+26:     private static final int IMAGE_MEAN = 0;
+27:     private static final float IMAGE_STD = 255.0f;
+28: 
+35:             options.setNumThreads(4);
+36:             options.setUseNNAPI(false); // Disable NNAPI which can cause issues
+37:             
+38:             MappedByteBuffer modelBuffer = loadModelFile(assetManager, "ocr_model.tflite");
+39:             android.util.Log.d("TextRecognizer", "Model file loaded, size: " + modelBuffer.capacity() + " bytes");
+40:             
+41:             interpreter = new Interpreter(modelBuffer, options);
+42:             android.util.Log.d("TextRecognizer", "Interpreter created successfully");
+43:             
+44:             labels = loadLabels(assetManager, "labels.txt");
+45:             android.util.Log.d("TextRecognizer", "Model loaded successfully. Labels count: " + labels.size());
+46:         } catch (Exception e) {
+47:             android.util.Log.e("TextRecognizer", "Error loading model: " + e.getClass().getName(), e);
+48:             android.util.Log.e("TextRecognizer", "Error message: " + e.getMessage());
+49:             if (e.getCause() != null) {
+62:         return fileChannel.map(FileChannel.MapMode.READ_ONLY, startOffset, declaredLength);
+63:     }
+64: 
+65:     private List<String> loadLabels(AssetManager assetManager, String fileName) throws IOException {
+66:         List<String> labels = new ArrayList<>();
+67:         BufferedReader reader = new BufferedReader(new InputStreamReader(assetManager.open(fileName)));
+68:         String line;
+69:         while ((line = reader.readLine()) != null) {
+70:             labels.add(line);
+71:         }
+72:         reader.close();
+73:         return labels;
+74:     }
+75: 
+76:     public String recognizeText(Bitmap bitmap) {
+86:     }
+87: 
+88:     private String recognizeCharacter(Bitmap bitmap) {
+89:         Bitmap resized = Bitmap.createScaledBitmap(bitmap, INPUT_SIZE, INPUT_SIZE, true);
+90:         Bitmap grayscale = toGrayscale(resized);
+91:         ByteBuffer inputBuffer = convertBitmapToByteBuffer(grayscale);
+92: 
+93:         float[][] output = new float[1][labels.size()];
+94:         interpreter.run(inputBuffer, output);
+95: 
+96:         int maxIndex = 0;
+97:         float maxProb = 0;
+98:         for (int i = 0; i < labels.size(); i++) {
+99:             if (output[0][i] > maxProb) {
+100:                 maxProb = output[0][i];
+101:                 maxIndex = i;
+102:             }
+103:         }
+104: 
+105:         return labels.get(maxIndex);
+106:     }
+107: 
+108:     private List<Bitmap> segmentCharacters(Bitmap bitmap) {
+292:     }
+293: 
+294:     private ByteBuffer convertBitmapToByteBuffer(Bitmap bitmap) {
+295:         ByteBuffer byteBuffer = ByteBuffer.allocateDirect(4 * INPUT_SIZE * INPUT_SIZE * PIXEL_SIZE);
+296:         byteBuffer.order(ByteOrder.nativeOrder());
+297:         int[] pixels = new int[INPUT_SIZE * INPUT_SIZE];
+298:         bitmap.getPixels(pixels, 0, INPUT_SIZE, 0, 0, INPUT_SIZE, INPUT_SIZE);
+299:         
+300:         for (int pixel : pixels) {
+301:             int gray = (pixel >> 16) & 0xff;
+
+=== END CASE C079
+
+=== CASE C080
+Model file: app/src/main/assets/pocket_detector_fp16.tflite
+
+MODEL CONTRACT (read from the binary):
+{"inputs": [{"shape": [1, 640, 640, 3], "dtype": "float32", "q": [0.0, 0]}], "outputs": [{"shape": [1, 300, 6], "dtype": "float32", "q": [0.0, 0]}]}
+
+SOURCE EXCERPTS (line numbers from the file):
+// FILE app/src/main/java/com/hereliesaz/cuedetat/ui/composables/tablescan/TFLitePocketDetector.kt
+9: import java.nio.ByteOrder
+10: import java.nio.channels.FileChannel
+11: 
+12: private const val MODEL_FILE = "pocket_detector_fp16.tflite"
+13: private const val INPUT_SIZE = 640
+14: private const val CONFIDENCE_THRESHOLD = 0.30f
+15: private const val MAX_POCKETS = 6
+16: 
+20: /**
+21:  * TFLite-backed implementation of [PocketDetector].
+22:  *
+23:  * Model: pocket_detector_fp16.tflite (YOLOv8n, FP16, NMS built-in, mAP50=0.8123)
+24:  * Input:  [1, 640, 640, 3] float32 — RGB normalized [0, 1]
+25:  * Output: [1, 300, 6] float32 — NMS post-processed detections
+26:  *         Each row: [y1, x1, y2, x2, score, class_id] (TF NMS convention, normalized)
+40:                 FileChannel.MapMode.READ_ONLY, fd.startOffset, fd.declaredLength
+41:             )
+42:             Interpreter(model, Interpreter.Options().setNumThreads(2))
+43:         } catch (_: Exception) {
+44:             null
+45:         }
+46:     }
+47: 
+48:     // Reused per-call buffers — detect() runs on a single CameraX analysis thread.
+49:     private val inputBuffer: ByteBuffer by lazy {
+50:         ByteBuffer.allocateDirect(1 * INPUT_SIZE * INPUT_SIZE * 3 * 4)
+51:             .order(ByteOrder.nativeOrder())
+52:     }
+53:     private val outputBuffer = Array(1) { Array(300) { FloatArray(6) } }
+54: 
+55:     override fun detect(yBytes: ByteArray, width: Int, height: Int): List<PointF>? {
+56:         val interp = interpreter ?: return null
+57:         return try {
+58:             fillInputBuffer(yBytes, width, height)
+59:             interp.run(inputBuffer, outputBuffer)
+60:             parseDetections(width, height)
+61:         } catch (_: Exception) {
+62:             null
+63:         }
+64:     }
+65: 
+66:     /**
+67:      * Nearest-neighbour resize of the Y-plane to [INPUT_SIZE]×[INPUT_SIZE],
+68:      * then replicate the single luma value across R, G, B channels.
+69:      */
+70:     private fun fillInputBuffer(yBytes: ByteArray, width: Int, height: Int) {
+71:         inputBuffer.rewind()
+72:         val scaleX = width.toFloat() / INPUT_SIZE
+73:         val scaleY = height.toFloat() / INPUT_SIZE
+74:         for (row in 0 until INPUT_SIZE) {
+75:             val srcRow = (row * scaleY).toInt().coerceIn(0, height - 1)
+76:             val rowOffset = srcRow * width
+77:             for (col in 0 until INPUT_SIZE) {
+78:                 val srcCol = (col * scaleX).toInt().coerceIn(0, width - 1)
+79:                 val luma = (yBytes[rowOffset + srcCol].toInt() and 0xFF) / 255f
+80:                 inputBuffer.putFloat(luma) // R
+
+=== END CASE C080

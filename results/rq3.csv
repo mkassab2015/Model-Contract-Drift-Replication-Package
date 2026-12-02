@@ -1,0 +1,12 @@
+,0
+models at HEAD,2627
+repositories,866
+checkable models,796
+INCONSISTENT | checkable model (weighted),"12.3% [7.0, 18.5]"
+repositories with an INCONSISTENT model | with a checkable model (weighted),"15.2% [9.5, 21.7]"
+"orphan, other language or dynamic name (weighted)","44.4% [37.7, 51.0]"
+framework-managed (weighted),"4.8% [2.9, 7.2]"
+silent fallback | INCONSISTENT,0.396
+"INCONSISTENT | checkable, one per model hash (weighted)","12.6% [7.7, 18.2]"
+checkable distinct model hashes,614
+most repositories sharing one model file at HEAD (all processed repositories),54

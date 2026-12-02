@@ -1,0 +1,298 @@
+== Exclusions ==
+custom Android distribution repositories                                                   10
+episodes with negative length                                                               2
+excluded repositories                       AxionAOSP/android_axion_sdk, AxionAOSP/android...
+
+== Model versions ==
+repositories with a model history        9293
+version records                         41121
+versions present in some commit         35852
+ok                                      31894
+deleted                                  5269
+lfs_pointer                              1644
+placeholder                              1334
+unreadable                                980
+repositories with a readable version     8810
+readable TensorFlow Lite share          0.822
+readable ONNX share                     0.178
+
+== RQ1 prevalence (complete histories) ==
+updates (new bytes)                                                      2729
+repositories                                                              975
+contract-changing updates                                                1015
+repositories with a contract change                                       544
+contract-changing share                                    37.2% [33.2, 41.0]
+contract-changing share, one update per (old, new) hash    36.6% [32.4, 40.7]
+updates after deduplication                                              2369
+
+== RQ1 co-change (updates covered by the co-change pass) ==
+updates (new bytes)                                                                                         1667
+repositories                                                                                                 599
+contract-changing updates                                                                                    877
+repositories with a contract change                                                                          479
+contract-changing share                                                                       52.6% [48.8, 56.5]
+co-change same commit | changed                                                               45.8% [40.9, 50.6]
+co-change within 5 commits | changed                                                          55.3% [50.2, 60.6]
+no co-change within 5 commits | changed                                                       44.7% [39.4, 49.8]
+co-change within 5 commits | unchanged                                                        50.5% [44.1, 56.9]
+contract-changing updates without a dependent Java/Kotlin file                                               251
+contract-changing updates with dependent code                                                                626
+co-change same commit | changed, dependent code                                               64.2% [58.8, 69.6]
+co-change within 5 commits | changed, dependent code                                          77.5% [72.0, 82.4]
+no co-change within 5 commits | changed, dependent code                                       22.5% [17.4, 27.9]
+no co-change within 5 commits | changed, dependent code (complement of the interval above)    22.5% [17.6, 28.0]
+no co-change within 5 commits | changed, dependent code (count)                                              141
+co-change same commit | unchanged, dependent code                                             49.0% [43.7, 54.5]
+co-change within 5 commits | unchanged, dependent code                                        71.6% [65.4, 77.3]
+INCONSISTENT right after | changed                                                              7.8% [5.4, 10.4]
+INCONSISTENT right after | changed, checkable                                                 18.9% [13.5, 24.5]
+
+== RQ1 sensitivity: one update per (old, new) model hash ==
+updates (new bytes)                                                                                         1459
+repositories                                                                                                 574
+contract-changing updates                                                                                    764
+repositories with a contract change                                                                          454
+contract-changing share                                                                       52.4% [48.7, 56.3]
+co-change same commit | changed                                                               47.6% [42.9, 52.6]
+co-change within 5 commits | changed                                                          56.4% [51.0, 61.7]
+no co-change within 5 commits | changed                                                       43.6% [38.2, 49.0]
+co-change within 5 commits | unchanged                                                        50.8% [44.4, 57.1]
+contract-changing updates without a dependent Java/Kotlin file                                               215
+contract-changing updates with dependent code                                                                549
+co-change same commit | changed, dependent code                                               66.3% [60.8, 71.6]
+co-change within 5 commits | changed, dependent code                                          78.5% [72.9, 83.8]
+no co-change within 5 commits | changed, dependent code                                       21.5% [16.3, 26.9]
+no co-change within 5 commits | changed, dependent code (complement of the interval above)    21.5% [16.2, 27.1]
+no co-change within 5 commits | changed, dependent code (count)                                              118
+co-change same commit | unchanged, dependent code                                             48.8% [43.3, 54.6]
+co-change within 5 commits | unchanged, dependent code                                        72.6% [67.0, 78.0]
+INCONSISTENT right after | changed                                                               7.2% [4.9, 9.8]
+INCONSISTENT right after | changed, checkable                                                 17.4% [12.1, 23.0]
+
+== RQ1 checker verdict right after a contract-changing update ==
+after_verdict
+consistent           235
+not_checkable        218
+orphan               121
+other_language        83
+INCONSISTENT          68
+adaptive              57
+framework_managed     48
+dynamic_name          47
+
+== RQ1 checker verdict after unfollowed updates with dependent code ==
+after_verdict
+not_checkable        72
+consistent           39
+framework_managed    12
+INCONSISTENT         10
+adaptive              8
+
+== RQ2 elements changed (contract-changing updates) ==
+             n  share  share | no co-change
+out_shape  623  0.710                 0.758
+in_shape   391  0.446                 0.352
+out_dtype  115  0.131                 0.102
+in_quant    84  0.096                 0.099
+n_tensors   80  0.091                 0.043
+in_dtype    76  0.087                 0.082
+
+== RQ2 number of elements changed per update ==
+1    617
+2    136
+3     55
+4     38
+5     23
+6      8
+
+== RQ2 kinds of contract change ==
+                              n  no co-change share
+kind                                               
+2-D output                  283               0.576
+2-D output + image size      39               0.564
+2-D output + other input     29               0.172
+dtype/quantization only      34               0.618
+image size                   82               0.415
+other input                 136               0.294
+other output                167               0.413
+other output + image size    78               0.397
+other output + other input   22               0.182
+unreadable pair               7               0.429
+
+== RQ2 2-D output changes against other changes ==
+                     n  share without a Java/Kotlin dependent  n with dependent code  not followed within 5 | dependent code
+is_2d                                                                                                                       
+other              526                                  0.241                    399                                   0.188
+2-D output change  351                                  0.353                    227                                   0.291
+
+== RQ2 not followed | dependent code, 2-D output change ==
+29.1% [19.6, 38.3]
+
+== RQ2 not followed | dependent code, other changes ==
+18.8% [13.5, 24.5]
+
+== RQ2 2-D output changes ==
+n                                    351
+share                              0.400
+only the last dimension changes      337
+image input size (any)               199
+image input size (any), share      0.227
+
+== RQ3 strata ==
+          stratum size  processed repositories with a model at HEAD  weight
+A                  577                                          486    1.19
+B                  641                                          153    4.19
+C_sample          7680                                          227   33.83
+
+== RQ3 verdicts at HEAD (models) by stratum ==
+grp                   A    B  C_sample   All
+chk_overall                                 
+INCONSISTENT         85    7        19   111
+adaptive            154   11        30   195
+consistent          282  105       103   490
+dynamic_name         91   18        56   165
+framework_managed    64   25        27   116
+not_checkable       371   96       132   599
+orphan              387  114       166   667
+other_language      208   45        31   284
+All                1642  421       564  2627
+
+== RQ3 verdict shares at HEAD (weighted, models) ==
+chk_overall
+INCONSISTENT         0.034
+adaptive             0.055
+consistent           0.187
+dynamic_name         0.091
+framework_managed    0.048
+not_checkable        0.233
+orphan               0.287
+other_language       0.065
+
+== RQ3 snapshot ==
+models at HEAD                                                                                 2627
+repositories                                                                                    866
+checkable models                                                                                796
+INCONSISTENT | checkable model (weighted)                                         12.3% [7.0, 18.5]
+repositories with an INCONSISTENT model | with a checkable model (weighted)       15.2% [9.5, 21.7]
+orphan, other language or dynamic name (weighted)                                44.4% [37.7, 51.0]
+framework-managed (weighted)                                                        4.8% [2.9, 7.2]
+silent fallback | INCONSISTENT                                                                0.396
+INCONSISTENT | checkable, one per model hash (weighted)                           12.6% [7.7, 18.2]
+checkable distinct model hashes                                                                 614
+most repositories sharing one model file at HEAD (all processed repositories)                    54
+
+== RQ3 failed checks (INCONSISTENT models at HEAD) ==
+              chk_input_bytes  chk_input_hw  chk_output_shape  chk_labels
+INCONSISTENT               27            50                30          10
+adaptive                   17             1                15           0
+consistent                  6            20                 6           5
+unknown                    61            40                60          96
+
+== Persistence of flagged states ==
+episodes                                              344
+repositories                                          185
+resolved                                              117
+open (censored)                                       227
+censored share                         66.0% [57.9, 73.2]
+resolved by a code change                              70
+resolved by a model change                             47
+silent fallback share                  29.1% [20.8, 37.9]
+commits to resolution, median (IQR)              4 (2-13)
+days to resolution, median (IQR)            3.2 (0.4-9.5)
+
+== Resolution ==
+resolution
+censored             227
+consistent            58
+orphan                31
+not_checkable         10
+adaptive               8
+dynamic_name           5
+framework_managed      4
+other_language         1
+
+== Kaplan-Meier ==
+median days to resolution             180.593958
+median commits to resolution           56.000000
+share still flagged after 30 days       0.613369
+share still flagged after 365 days      0.488199
+
+== Labelled cases ==
+cases     80
+human     80
+GPT       80
+Claude    80
+
+== Confusion human (rows) against gpt (columns) ==
+v_gpt         adaptive  cannot_tell  consistent  inconsistent
+v_human                                                      
+adaptive             8            0           2             2
+cannot_tell          0           19           0             0
+consistent           7            7          21             3
+inconsistent         0            2           0             9
+
+== Confusion human (rows) against claude (columns) ==
+v_claude      adaptive  cannot_tell  consistent  inconsistent
+v_human                                                      
+adaptive            10            0           2             0
+cannot_tell          0           16           2             1
+consistent           1            0          37             0
+inconsistent         0            0           0            11
+
+== Confusion gpt (rows) against claude (columns) ==
+v_claude      adaptive  cannot_tell  consistent  inconsistent
+v_gpt                                                        
+adaptive             9            0           6             0
+cannot_tell          0           16           9             3
+consistent           0            0          23             0
+inconsistent         2            0           3             9
+
+== Agreement ==
+              pair   n  kappa  raw agreement  n (both decided)  kappa (both decided)
+0     human vs gpt  80  0.605          0.712                52                 0.568
+1  human vs claude  80  0.888          0.925                61                 0.908
+2    gpt vs claude  80  0.607          0.712                52                 0.659
+
+== Human verdict by stratum, before adjudication ==
+v_human             adaptive  cannot_tell  consistent  inconsistent  All
+stratum                                                                 
+state_inconsistent         6            9          18             7   40
+state_ok                   4            5          18             3   30
+update_no_cochange         2            5           2             1   10
+All                       12           19          38            11   80
+
+== Labels changed by adjudication ==
+   case_id   v_human       v_gpt     verdict
+9     C061  adaptive  consistent  consistent
+70    C020  adaptive  consistent  consistent
+
+== Checker accuracy (adjudicated labels) ==
+checker precision (flagged cases confirmed inconsistent)      7/40 = 17.5% [8.7, 32.0]
+checker precision, excluding cannot_tell                     7/31 = 22.6% [11.4, 39.8]
+missed inconsistencies among consistent/adaptive              4/34 = 11.8% [4.7, 26.6]
+missed, excluding cannot_tell                                 4/29 = 13.8% [5.5, 30.6]
+consistent/adaptive confirmed                               25/34 = 73.5% [56.9, 85.4]
+
+== Adjudicated label against checker verdict ==
+verdict          adaptive  cannot_tell  consistent  inconsistent  All
+checker_verdict                                                      
+INCONSISTENT            5            9          19             7   40
+adaptive                2            0           4             1    7
+consistent              2            5          17             3   27
+not_checkable           1            5           0             0    6
+All                    10           19          40            11   80
+
+== Missed inconsistencies ==
+   case_id checker_verdict
+56    C062      consistent
+69    C086      consistent
+70    C087        adaptive
+78    C099      consistent
+
+== Sensitivity to repository size ==
+   min commits  repositories  updates  contract-changing %  no co-change % | changed  changed with dependent code  their repositories  no co-change % | changed, dependent code  INCONSISTENT at HEAD % (checkable, unweighted)
+0            1           594     1658                 52.5                      44.7                          621                 354                                      22.5                                            14.0
+1           10           535     1578                 51.8                      44.6                          583                 322                                      22.3                                            13.8
+2           25           412     1341                 50.4                      45.7                          479                 251                                      23.4                                            12.9
+3           50           303     1069                 49.9                      47.1                          382                 194                                      26.2                                            14.2
+4          100           177      628                 49.7                      51.9                          216                 112                                      30.6                                            14.2

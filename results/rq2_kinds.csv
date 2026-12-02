@@ -1,0 +1,11 @@
+kind,n,no co-change share
+2-D output,283,0.576
+2-D output + image size,39,0.564
+2-D output + other input,29,0.172
+dtype/quantization only,34,0.618
+image size,82,0.415
+other input,136,0.294
+other output,167,0.413
+other output + image size,78,0.397
+other output + other input,22,0.182
+unreadable pair,7,0.429

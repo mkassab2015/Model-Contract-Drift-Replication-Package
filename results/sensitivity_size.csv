@@ -1,0 +1,6 @@
+min commits,repositories,updates,contract-changing %,no co-change % | changed,changed with dependent code,their repositories,"no co-change % | changed, dependent code","INCONSISTENT at HEAD % (checkable, unweighted)"
+1,594,1658,52.5,44.7,621,354,22.5,14.0
+10,535,1578,51.8,44.6,583,322,22.3,13.8
+25,412,1341,50.4,45.7,479,251,23.4,12.9
+50,303,1069,49.9,47.1,382,194,26.2,14.2
+100,177,628,49.7,51.9,216,112,30.6,14.2

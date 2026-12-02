@@ -1,0 +1,1234 @@
+You are an annotator in a software engineering research study. You label whether the source code of an Android app agrees with the input/output contract of the on-device ML model it loads. Follow the codebook exactly. Judge only from the material shown. Use an empty `elements` list and a null `effect` unless the verdict is `inconsistent`.
+
+CODEBOOK
+# Codebook: model–code contract consistency (v1.0, frozen before labelling)
+
+Each case shows (a) the contract of an on-device model as read from the model binary at one commit
+(input/output tensor shapes, dtypes, quantization) and (b) excerpts of the Android source files that
+load that model at the same commit. Label the case on the dimensions below. Judge only from what is
+shown; when the excerpt does not show enough, use `cannot_tell`.
+
+## D1. Verdict (required)
+- `consistent` — every hard-coded assumption visible in the code agrees with the model contract.
+- `inconsistent` — at least one hard-coded assumption contradicts the contract, so inference would
+  throw, read the wrong memory, or produce wrongly interpreted output (e.g., 4 classes but 1 label).
+- `adaptive` — the code reads the relevant shapes/dtypes from the interpreter at runtime
+  (e.g., `getInputTensor(0).shape()`), so it adapts to the model; no contradicting literal remains.
+- `cannot_tell` — the excerpt is insufficient, or the code shown does not use this model.
+
+## D2. Contract element at fault (only when D1 = inconsistent; choose all that apply)
+- `input_shape` — input size/resolution or element count differs (buffer size, resize target, array dims).
+- `input_dtype` — element type or bytes per element differ (e.g., float32 buffer for a uint8 model).
+- `quantization` — scale/zero-point assumptions differ (e.g., float normalization fed to an int8 model).
+- `output_shape` — output array shape or element count differs.
+- `output_dtype` — output element type differs.
+- `label_count` — number of labels differs from the number of output classes (±1 for a background class is allowed).
+- `tensor_count` — number of input/output tensors differs from what the code passes.
+- `other` — describe in the note.
+
+## D3. Expected runtime effect (only when D1 = inconsistent)
+- `crash` — an exception escapes and would crash or abort the feature.
+- `silent_degradation` — the error is caught and the app falls back, or results are silently wrong.
+- `unclear`
+
+## D4. Note
+One sentence citing the line(s) that justify the label.
+
+## Worked examples
+1. Model input [1,224,224,3] float32. Code: `allocateDirect(4*224*224*3)`, `ResizeOp(224,224)`,
+   output `Array(1){FloatArray(1001)}`; model output [1,1001]. → D1 consistent.
+2. Model output [1,192] float32. Code: `val out = Array(1){FloatArray(128)}; interp.run(buf, out)`
+   inside `try { … } catch (e: Exception) { fallback() }`. → D1 inconsistent, D2 output_shape,
+   D3 silent_degradation.
+3. Model input [1,320,320,3] uint8. Code: `val shape = interpreter.getInputTensor(0).shape()` and the
+   buffer is sized from `shape`. → D1 adaptive.
+4. Model output [1,4]. Code loads `labels.txt` with 1 line and indexes `labels[argmax]`. → D1
+   inconsistent, D2 label_count, D3 crash.
+5. Excerpt shows only an import and a file name string; no buffer, array or resize code. → cannot_tell.
+
+
+ANSWER FORMAT (strict)
+Label every case below independently. Reply with ONE code block and nothing else. Inside it, write exactly one JSON object per line, one line per case, in the order given, with these keys:
+{"case_id": "C001", "verdict": "consistent|inconsistent|adaptive|cannot_tell", "elements": [], "effect": null, "note": "one sentence citing the lines"}
+`elements` uses only: input_shape, input_dtype, quantization, output_shape, output_dtype, label_count, tensor_count, other. `effect` is one of crash, silent_degradation, unclear, or null. Do not use tools, web search, or outside knowledge of these repositories.
+
+BATCH 08: 10 cases (C091 to C100)
+
+=== CASE C091
+Model file: SwasthAI/app/src/main/assets/organ_axial.tflite
+
+MODEL CONTRACT (read from the binary):
+{"inputs": [{"shape": [1, 28, 28, 1], "dtype": "float32", "q": [0.0, 0]}], "outputs": [{"shape": [1, 11], "dtype": "float32", "q": [0.0, 0]}]}
+
+SOURCE EXCERPTS (line numbers from the file):
+// FILE SwasthAI/app/src/main/java/com/swasthai/app/ai/engine/ModelLoader.kt
+29:         return try {
+30:             context.assets.open(modelName).close()
+31:             true
+32:         } catch (_: Exception) {
+33:             false
+34:         }
+35:     }
+40:     fun loadModelBytes(modelName: String): ByteArray? {
+41:         return try {
+42:             context.assets.open(modelName).use { it.readBytes() }
+43:         } catch (_: Exception) {
+44:             null
+45:         }
+46:     }
+60:         // Expanded screening models (28x28 inputs, FP16 quantized)
+61:         const val MODEL_CHEST_XRAY = "chest_xray.tflite"
+62:         const val MODEL_KIDNEY_TISSUE = "tissue_kidney.tflite"
+63:         const val MODEL_CT_ORGAN_AXIAL = "organ_axial.tflite"
+64:         const val MODEL_CT_ORGAN_CORONAL = "organ_coronal.tflite"
+65:         const val MODEL_CT_ORGAN_SAGITTAL = "organ_sagittal.tflite"
+66:     }
+// FILE SwasthAI/app/src/main/java/com/swasthai/app/ai/engine/ScanType.kt
+4:  * Screening model registry.
+5:  *
+6:  * Maps each supported screening type to its on-device TFLite asset,
+7:  * input format, output labels, and reporting gate. Binary models emit a
+8:  * single sigmoid (positive-class probability); multiclass models emit a
+9:  * softmax over [labels]; multilabel models emit a sigmoid per label,
+10:  * gated by [perLabelThresholds].
+11:  */
+12: enum class ScanType(
+14:     val displayName: String,
+15:     val description: String,
+16:     val isBinary: Boolean,
+17:     val labels: List<String>,
+18:     val inputChannels: Int,
+19:     val reportGate: Float,
+20:     val isMultilabel: Boolean = false,
+21:     val perLabelThresholds: List<Float>? = null,
+22:     val inputSize: Int = 28
+23: ) {
+24:     PNEUMONIA(
+25:         modelFile = "pneumonia_cnn_224.tflite",
+26:         displayName = "Chest X-Ray",
+27:         description = "Detect pneumonia from a chest X-ray",
+28:         isBinary = true,
+29:         labels = listOf("Pneumonia", "Normal"),
+30:         inputChannels = 1,
+31:         reportGate = 0.85f,
+32:         inputSize = 224
+33:     ),
+34:     BREAST_SCAN(
+35:         modelFile = "breast_scan.tflite",
+36:         displayName = "Breast Scan",
+37:         description = "Screen breast ultrasound for malignancy",
+38:         isBinary = true,
+39:         labels = listOf("Malignant", "Benign / Normal"),
+40:         inputChannels = 1,
+41:         reportGate = 0.09f
+42:     ),
+45:         displayName = "Retina (DR)",
+46:         description = "Screen retinal images for diabetic retinopathy",
+47:         isBinary = true,
+48:         labels = listOf("Diabetic Retinopathy", "No DR"),
+49:         inputChannels = 3,
+50:         reportGate = 0.19f,
+51:         inputSize = 224
+52:     ),
+53:     SKIN_LESION(
+54:         modelFile = "skin_lesion.tflite",
+55:         displayName = "Skin Lesion",
+56:         description = "Classify skin lesion into 7 categories",
+57:         isBinary = false,
+58:         labels = listOf(
+59:             "Actinic Keratosis / IEC", "Basal Cell Carcinoma", "Benign Keratosis",
+60:             "Dermatofibroma", "Melanoma", "Melanocytic Nevus", "Vascular Lesion"
+61:         ),
+67:         displayName = "Retina OCT",
+68:         description = "Classify OCT scan of the retina",
+69:         isBinary = false,
+70:         labels = listOf("CNV", "DME", "Drusen", "Normal"),
+71:         inputChannels = 1,
+72:         reportGate = 0.7f
+73:     ),
+76:         displayName = "Blood Cell",
+77:         description = "Classify blood cell type",
+78:         isBinary = false,
+79:         labels = listOf(
+80:             "Basophil", "Eosinophil", "Erythroblast", "Immature Granulocyte",
+81:             "Lymphocyte", "Monocyte", "Neutrophil", "Platelet"
+82:         ),
+88:         displayName = "Colon Pathology",
+89:         description = "Classify colon tissue pathology",
+90:         isBinary = false,
+91:         labels = listOf(
+92:             "Adipose", "Background", "Debris", "Lymphocytes", "Mucus",
+93:             "Smooth Muscle", "Normal Mucosa", "CA Stroma", "Adenocarcinoma"
+94:         ),
+100:         displayName = "Chest X-Ray (14 Findings)",
+101:         description = "Detect up to 14 chest findings from an X-ray",
+102:         isBinary = false,
+103:         labels = listOf(
+104:             "Atelectasis", "Cardiomegaly", "Effusion", "Infiltration",
+105:             "Mass", "Nodule", "Pneumonia", "Pneumothorax", "Consolidation",
+106:             "Edema", "Emphysema", "Fibrosis", "Pleural", "Hernia"
+118:         displayName = "Kidney Tissue",
+119:         description = "Classify kidney cortex cell types",
+120:         isBinary = false,
+121:         labels = listOf(
+122:             "Collecting Duct / Conn Tubule", "Distal Convoluted Tubule",
+123:             "Glomerular Endothelial", "Interstitial Endothelial",
+124:             "Leukocytes", "Podocytes", "Proximal Tubule", "Thick Ascending Limb"
+127:         reportGate = 0.55f
+128:     ),
+129:     CT_ORGAN_AXIAL(
+130:         modelFile = "organ_axial.tflite",
+131:         displayName = "CT Organ (Axial)",
+132:         description = "Identify body organ in axial CT slice",
+133:         isBinary = false,
+134:         labels = listOf(
+135:             "Bladder", "Femur-L", "Femur-R", "Heart", "Kidney-L",
+136:             "Kidney-R", "Liver", "Lung-L", "Lung-R", "Pancreas", "Spleen"
+137:         ),
+143:         displayName = "CT Organ (Coronal)",
+144:         description = "Identify body organ in coronal CT slice",
+145:         isBinary = false,
+146:         labels = listOf(
+147:             "Bladder", "Femur-L", "Femur-R", "Heart", "Kidney-L",
+148:             "Kidney-R", "Liver", "Lung-L", "Lung-R", "Pancreas", "Spleen"
+149:         ),
+155:         displayName = "CT Organ (Sagittal)",
+156:         description = "Identify body organ in sagittal CT slice",
+157:         isBinary = false,
+158:         labels = listOf(
+159:             "Bladder", "Femur-L", "Femur-R", "Heart", "Kidney-L",
+160:             "Kidney-R", "Liver", "Lung-L", "Lung-R", "Pancreas", "Spleen"
+161:         ),
+// FILE SwasthAI/app/src/main/java/com/swasthai/app/ai/engine/ImageClassifier.kt
+29:  * Runs on-device screening models (all 28x28 input, normalized to [0, 1]).
+30:  *
+31:  * Binary models emit a single sigmoid (positive-class probability, index 0
+32:  * in [ScanType.labels]); multiclass models emit a softmax over the labels.
+33:  * A result is reported only when the model output clears [ScanType.reportGate].
+34:  */
+35: @Singleton
+43:         return interpreters.getOrPut(scanType) {
+44:             try {
+45:                 val bytes = context.assets.open(scanType.modelFile).use { it.readBytes() }
+46:                 val buffer = ByteBuffer.allocateDirect(bytes.size).order(ByteOrder.nativeOrder())
+47:                 buffer.put(bytes).rewind()
+48:                 Interpreter(buffer).also {
+49:                     it.allocateTensors()
+50:                 }
+51:             } catch (_: IOException) {
+52:                 null
+53:             }
+54:         }
+65:         val bitmap = decodeBitmap(imagePath) ?: return null
+66: 
+67:         val input = preprocess(bitmap, scanType)
+68:         val outputShape = interpreter.getOutputTensor(0).shape()
+69:         val outputSize = outputShape.fold(1) { acc, d -> acc * d }
+70:         val output = ByteBuffer.allocateDirect(outputSize * 4).order(ByteOrder.nativeOrder())
+71: 
+72:         interpreter.run(input, output)
+73:         output.rewind()
+74: 
+75:         val probs = FloatArray(outputSize) { output.float }
+76:         return if (scanType.isMultilabel) {
+77:             // Per-label sigmoids gated by calibrated per-label thresholds.
+78:             val thresholds = scanType.perLabelThresholds
+79:             val findings = mutableListOf<Pair<String, Float>>()
+80:             for (i in probs.indices) {
+81:                 val thr = thresholds?.getOrNull(i) ?: 0.5f
+82:                 if (probs[i] >= thr && i < scanType.labels.size) {
+83:                     findings.add(scanType.labels[i] to probs[i])
+84:                 }
+85:             }
+86:             findings.sortByDescending { it.second }
+92:                 }
+93:                 ClassificationResult(
+94:                     scanType = scanType,
+95:                     label = scanType.labels[bestIdx],
+96:                     confidence = probs[bestIdx],
+97:                     isConfident = false,
+98:                     findings = emptyList()
+108:                 )
+109:             }
+110:         } else if (scanType.isBinary) {
+111:             // Single sigmoid = probability of labels[0] (positive class).
+112:             val positiveProb = probs[0]
+113:             val confident = positiveProb >= scanType.reportGate
+114:             ClassificationResult(
+115:                 scanType = scanType,
+116:                 label = if (confident) scanType.labels[0] else scanType.labels[1],
+117:                 confidence = positiveProb,
+118:                 isConfident = confident
+119:             )
+124:             }
+125:             ClassificationResult(
+126:                 scanType = scanType,
+127:                 label = scanType.labels[bestIdx],
+128:                 confidence = probs[bestIdx],
+129:                 isConfident = probs[bestIdx] >= scanType.reportGate
+130:             )
+136:      * Single-channel models take grayscale luminance; three-channel take RGB.
+137:      */
+138:     private fun preprocess(bitmap: Bitmap, scanType: ScanType): ByteBuffer {
+139:         val size = scanType.inputSize
+140:         val resized = Bitmap.createScaledBitmap(bitmap, size, size, true)
+141:         val channels = scanType.inputChannels
+142:         val buffer = ByteBuffer.allocateDirect(size * size * channels * 4).order(ByteOrder.nativeOrder())
+143: 
+144:         for (y in 0 until size) {
+145:             for (x in 0 until size) {
+167:             context.contentResolver.openInputStream(uri)?.use { input ->
+168:                 BitmapFactory.decodeStream(input)
+169:             }
+170:         } catch (_: Exception) {
+171:             null
+172:         }
+173:     }
+
+=== END CASE C091
+
+=== CASE C092
+Model file: ml-training/models/weekly_forecast_regressor.tflite
+
+MODEL CONTRACT (read from the binary):
+{"inputs": [{"shape": [1, 17], "dtype": "float32", "q": [0.0, 0]}], "outputs": [{"shape": [1, 1], "dtype": "float32", "q": [0.0, 0]}]}
+
+SOURCE EXCERPTS (line numbers from the file):
+// FILE app/src/main/java/com/example/evolvix/domain/ai/HabitPredictor.kt
+228:      * class probability), representing the predicted fraction of (habit × day) pairs
+229:      * that will be completed next week.
+230:      *
+231:      * Backed by `weekly_forecast_regressor.tflite` in [TfliteHabitPredictor];
+232:      * [MathHabitPredictor] provides a naive-blend fallback:
+233:      * `0.7 × lastWeekRate + 0.3 × mean(weekday rates)`.
+234:      *
+384:      * - 1.0 → very easy (thriving: long streak, high rate30d).
+385:      * - 5.0 → very hard (struggling: zero streak, low rate7d).
+386:      *
+387:      * ⚠ **Observational caveat (thesis):** The model is trained on *synthetic* labels
+388:      * derived from behavioral priors (completion rates, streak length) and predicts
+389:      * *expected self-reported difficulty*, not objective task complexity. Present as
+390:      * "predicted perceived difficulty" in all thesis documentation.
+// FILE app/src/main/java/com/example/evolvix/domain/ai/TfliteHabitPredictor.kt
+64: 
+65:     private val reminderMean: FloatArray
+66:     private val reminderScale: FloatArray
+67:     private val reminderLabels: List<String>
+68: 
+69:     private val abandonmentMean: FloatArray
+70:     private val abandonmentScale: FloatArray
+96:     private val skipReasonMean: FloatArray
+97:     private val skipReasonScale: FloatArray
+98:     /** Ordered list of [com.example.evolvix.data.model.SkipReason] names as stored in `skip_reason_scaler.json`. */
+99:     private val skipReasonClassLabels: List<String>
+100: 
+101:     // Phase 9.6
+102:     private val engagementWindowMean: FloatArray
+106:     private val clusterMean: FloatArray
+107:     private val clusterScale: FloatArray
+108:     private val clusterCentroids: Array<FloatArray>   // 4 × 5, standardized space
+109:     private val clusterLabels: List<String>            // indexed by centroid row
+110:     /** Per-feature training medians; read by [BehavioralClusterUseCase] for null-substitution. */
+111:     override val clusterTrainingMedians: FloatArray
+112: 
+113:     private val iconVocabIndex: Map<String, Int>
+114:     private val iconIdfWeights: FloatArray
+115:     private val iconLabels: List<String>
+116:     private val iconNgramSizes: IntArray
+117: 
+118:     init {
+119:         // Load every asset defensively — any single failure must not crash the app;
+123:         reminderInterpreter = tryLoadModel(context, "reminder_template_classifier.tflite")
+124:         abandonmentInterpreter = tryLoadModel(context, "habit_abandonment_classifier.tflite")
+125:         streakBreakInterpreter = tryLoadModel(context, "streak_break_classifier.tflite")
+126:         weeklyForecastInterpreter = tryLoadModel(context, "weekly_forecast_regressor.tflite")
+127:         spilloverInterpreter = tryLoadModel(context, "spillover_regressor.tflite")
+128:         reminderLiftInterpreter = tryLoadModel(context, "reminder_lift_classifier.tflite")
+129:         snoozeDisengagementInterpreter = tryLoadModel(context, "snooze_disengagement_classifier.tflite")
+133:         engagementWindowInterpreter = tryLoadModel(context, "engagement_window_regressor.tflite")
+134: 
+135:         val successJson = readJsonAsset(context, "success_scaler.json")
+136:         successMean = successJson?.toFloatArray("mean") ?: FloatArray(SUCCESS_FEATURE_COUNT)
+137:         successScale = successJson?.toFloatArray("scale") ?: FloatArray(SUCCESS_FEATURE_COUNT) { 1f }
+138: 
+139:         val reminderJson = readJsonAsset(context, "reminder_scaler.json")
+140:         reminderMean = reminderJson?.toFloatArray("mean") ?: FloatArray(REMINDER_FEATURE_COUNT)
+141:         reminderScale = reminderJson?.toFloatArray("scale") ?: FloatArray(REMINDER_FEATURE_COUNT) { 1f }
+142:         reminderLabels = reminderJson?.toStringList("label_names") ?: emptyList()
+143: 
+144:         val abandonmentJson = readJsonAsset(context, "abandonment_scaler.json")
+145:         abandonmentMean = abandonmentJson?.toFloatArray("mean") ?: FloatArray(ABANDONMENT_FEATURE_COUNT)
+146:         abandonmentScale = abandonmentJson?.toFloatArray("scale") ?: FloatArray(ABANDONMENT_FEATURE_COUNT) { 1f }
+147: 
+148:         val streakBreakJson = readJsonAsset(context, "streak_break_scaler.json")
+149:         streakBreakMean = streakBreakJson?.toFloatArray("mean") ?: FloatArray(STREAK_BREAK_FEATURE_COUNT)
+150:         streakBreakScale = streakBreakJson?.toFloatArray("scale") ?: FloatArray(STREAK_BREAK_FEATURE_COUNT) { 1f }
+151: 
+152:         val weeklyForecastJson = readJsonAsset(context, "weekly_forecast_scaler.json")
+153:         weeklyForecastMean = weeklyForecastJson?.toFloatArray("mean") ?: FloatArray(WEEKLY_FORECAST_FEATURE_COUNT)
+154:         weeklyForecastScale = weeklyForecastJson?.toFloatArray("scale") ?: FloatArray(WEEKLY_FORECAST_FEATURE_COUNT) { 1f }
+155: 
+156:         val spilloverJson = readJsonAsset(context, "spillover_scaler.json")
+157:         spilloverMean = spilloverJson?.toFloatArray("mean") ?: FloatArray(SPILLOVER_FEATURE_COUNT)
+158:         spilloverScale = spilloverJson?.toFloatArray("scale") ?: FloatArray(SPILLOVER_FEATURE_COUNT) { 1f }
+159: 
+160:         val reminderLiftJson = readJsonAsset(context, "reminder_lift_scaler.json")
+161:         reminderLiftMean = reminderLiftJson?.toFloatArray("mean") ?: FloatArray(REMINDER_LIFT_FEATURE_COUNT)
+162:         reminderLiftScale = reminderLiftJson?.toFloatArray("scale") ?: FloatArray(REMINDER_LIFT_FEATURE_COUNT) { 1f }
+163: 
+164:         val snoozeDisengagementJson = readJsonAsset(context, "snooze_disengagement_scaler.json")
+165:         snoozeDisengagementMean = snoozeDisengagementJson?.toFloatArray("mean") ?: FloatArray(SNOOZE_DISENGAGEMENT_FEATURE_COUNT)
+166:         snoozeDisengagementScale = snoozeDisengagementJson?.toFloatArray("scale") ?: FloatArray(SNOOZE_DISENGAGEMENT_FEATURE_COUNT) { 1f }
+167: 
+168:         // Phase 9.3 — TargetAdjustmentRegressor scaler
+169:         val targetChangeJson = readJsonAsset(context, "target_change_scaler.json")
+170:         targetChangeMean = targetChangeJson?.toFloatArray("mean") ?: FloatArray(TARGET_CHANGE_FEATURE_COUNT)
+171:         targetChangeScale = targetChangeJson?.toFloatArray("scale") ?: FloatArray(TARGET_CHANGE_FEATURE_COUNT) { 1f }
+172: 
+173:         // Phase 9.4 — PerceivedDifficultyRegressor scaler
+174:         val difficultyJson = readJsonAsset(context, "perceived_difficulty_scaler.json")
+175:         difficultyMean = difficultyJson?.toFloatArray("mean") ?: FloatArray(DIFFICULTY_FEATURE_COUNT)
+176:         difficultyScale = difficultyJson?.toFloatArray("scale") ?: FloatArray(DIFFICULTY_FEATURE_COUNT) { 1f }
+177: 
+178:         // Phase 9.5 — SkipReasonClassifier scaler + class labels
+179:         val skipReasonJson = readJsonAsset(context, "skip_reason_scaler.json")
+180:         skipReasonMean = skipReasonJson?.toFloatArray("mean") ?: FloatArray(SKIP_REASON_FEATURE_COUNT)
+181:         skipReasonScale = skipReasonJson?.toFloatArray("scale") ?: FloatArray(SKIP_REASON_FEATURE_COUNT) { 1f }
+182:         skipReasonClassLabels = skipReasonJson?.toStringList("class_labels") ?: emptyList()
+183: 
+184:         // Phase 9.6 — EngagementWindowRegressor scaler
+185:         val engagementWindowJson = readJsonAsset(context, "engagement_window_scaler.json")
+186:         engagementWindowMean = engagementWindowJson?.toFloatArray("mean") ?: FloatArray(ENGAGEMENT_WINDOW_FEATURE_COUNT)
+187:         engagementWindowScale = engagementWindowJson?.toFloatArray("scale") ?: FloatArray(ENGAGEMENT_WINDOW_FEATURE_COUNT) { 1f }
+188: 
+189:         // habit_clusters.json carries everything needed for K-Means inference —
+190:         // no Interpreter is loaded because nearest-centroid math is done in Kotlin.
+191:         val clusterJson = readJsonAsset(context, "habit_clusters.json")
+192:         clusterMean           = clusterJson?.toFloatArray("feature_means")    ?: FloatArray(CLUSTER_FEATURE_COUNT)
+193:         clusterScale          = clusterJson?.toFloatArray("feature_scales")   ?: FloatArray(CLUSTER_FEATURE_COUNT) { 1f }
+194:         clusterCentroids      = clusterJson?.toFloatMatrix("centroids")        ?: emptyArray()
+195:         clusterLabels         = clusterJson?.toStringList("labels")            ?: emptyList()
+196:         clusterTrainingMedians = clusterJson?.toFloatArray("training_medians") ?: FloatArray(CLUSTER_FEATURE_COUNT)
+197: 
+198:         val iconJson = readJsonAsset(context, "icon_vocab.json")
+199:         val vocab = iconJson?.toStringList("vocabulary") ?: emptyList()
+200:         iconVocabIndex = vocab.withIndex().associate { (i, token) -> token to i }
+201:         iconIdfWeights = iconJson?.toFloatArray("idf_weights") ?: FloatArray(vocab.size) { 1f }
+202:         iconLabels = iconJson?.toStringList("labels") ?: emptyList()
+203:         iconNgramSizes = iconJson?.toIntArray("ngram_sizes") ?: intArrayOf(2, 3)
+204:     }
+205: 
+206:     // ── Phase 6.5 — TFLite ML methods ────────────────────────────────────────
+215:     override fun predictSuccess(features: HabitFeatures): Float {
+216:         val interp = successInterpreter ?: return mathFallback.predictSuccess(features)
+217:         return try {
+218:             val raw = features.toFloatArray()
+219:             val scaled = standardScale(raw, successMean, successScale)
+220:             val input = Array(1) { scaled }
+221:             val output = Array(1) { FloatArray(1) }
+222:             interp.run(input, output)
+223:             output[0][0].coerceIn(0f, 1f)
+224:         } catch (t: Throwable) {
+225:             Log.w(TAG, "predictSuccess inference failed; using math fallback", t)
+
+=== END CASE C092
+
+=== CASE C093
+Model file: app/src/main/assets/waste_classifier.tflite
+
+MODEL CONTRACT (read from the binary):
+{"inputs": [{"shape": [1, 224, 224, 3], "dtype": "float32", "q": [0.0, 0]}], "outputs": [{"shape": [1, 3], "dtype": "float32", "q": [0.0, 0]}]}
+
+SOURCE EXCERPTS (line numbers from the file):
+// FILE app/src/main/java/com/vern/vernaduwaste/WasteActivity.java
+27: public class WasteActivity extends AppCompatActivity {
+28:     private Interpreter tflite;
+29:     private final String[] wasteTypes = {"Biodegradable", "Non-biodegradable", "Recyclable"};
+30:     private static final int MODEL_INPUT_SIZE = 224;
+31:     private static final float RECOGNITION_THRESHOLD = 0.6f;  // Set a probability threshold
+32: 
+33:     @Override
+49:         // Initialize TensorFlow Lite interpreter
+50:         try {
+51:             tflite = new Interpreter(loadModelFile());
+52:         } catch (IOException e) {
+53:             Toast.makeText(this, "Model loading failed!", Toast.LENGTH_SHORT).show();
+54:             return;
+55:         }
+74:      * @throws IOException If the model file cannot be loaded.
+75:      */
+76:     private MappedByteBuffer loadModelFile() throws IOException {
+77:         try (AssetFileDescriptor fileDescriptor = getAssets().openFd("waste_classifier.tflite");
+78:              FileInputStream inputStream = new FileInputStream(fileDescriptor.getFileDescriptor());
+79:              FileChannel fileChannel = inputStream.getChannel()) {
+80: 
+91:      * @param resultTextView  The TextView to display the classification result.
+92:      */
+93:     private void classifyWaste(Bitmap bitmap, TextView resultTextView) {
+94:         Bitmap resizedBitmap = Bitmap.createScaledBitmap(bitmap, MODEL_INPUT_SIZE, MODEL_INPUT_SIZE, true);
+95:         TensorImage tensorImage = new TensorImage(org.tensorflow.lite.DataType.FLOAT32);
+96:         tensorImage.load(resizedBitmap);
+97: 
+98:         TensorBuffer outputBuffer = TensorBuffer.createFixedSize(new int[]{1, wasteTypes.length}, org.tensorflow.lite.DataType.FLOAT32);
+99:         tflite.run(tensorImage.getBuffer(), outputBuffer.getBuffer().rewind());
+100: 
+101:         String classification = getWasteType(outputBuffer.getFloatArray());
+102:         resultTextView.setText(classification);
+103:     }
+104: 
+156:             } else {
+157:                 Toast.makeText(this, "Failed to load image", Toast.LENGTH_SHORT).show();
+158:             }
+159:         } catch (IOException e) {
+160:             Toast.makeText(this, "Error loading image", Toast.LENGTH_SHORT).show();
+161:         }
+162:     }
+
+=== END CASE C093
+
+=== CASE C094
+Model file: SimpleImageClassification/app/src/main/assets/vegs.tflite
+
+MODEL CONTRACT (read from the binary):
+{"inputs": [{"shape": [1, 150, 150, 3], "dtype": "float32", "q": [0.0, 0]}], "outputs": [{"shape": [1, 5], "dtype": "float32", "q": [0.0, 0]}]}
+
+SOURCE EXCERPTS (line numbers from the file):
+// FILE SimpleImageClassification/app/src/main/java/com/example/imageclassification/TFLiteHelper.java
+12: import org.tensorflow.lite.support.common.ops.NormalizeOp;
+13: import org.tensorflow.lite.support.image.ImageProcessor;
+14: import org.tensorflow.lite.support.image.TensorImage;
+15: import org.tensorflow.lite.support.image.ops.ResizeOp;
+16: import org.tensorflow.lite.support.image.ops.ResizeWithCropOrPadOp;
+17: import org.tensorflow.lite.support.label.TensorLabel;
+18: import org.tensorflow.lite.support.tensorbuffer.TensorBuffer;
+27: 
+28: public class TFLiteHelper {
+29: 
+30:     private int imageSizeX;
+31:     private int imageSizeY;
+32: 
+33:     private List<String> labels;
+34:     private Interpreter tflite;
+35: 
+36:     private MappedByteBuffer tfliteModel;
+56:         try {
+57:             Interpreter.Options opt = new Interpreter.Options();
+58:             tflite = new Interpreter(loadmodelfile(context), opt);
+59:         } catch (Exception e) {
+60:             e.printStackTrace();
+61:         }
+62:     }
+68:         inputImageBuffer.load(bitmap);
+69: 
+70:         // Creates processor for the TensorImage.
+71:         int cropSize = Math.min(bitmap.getWidth(), bitmap.getHeight());
+72:         // TODO(b/143564309): Fuse ops inside ImageProcessor.
+73:         ImageProcessor imageProcessor =
+74:                 new ImageProcessor.Builder()
+75:                         .add(new ResizeWithCropOrPadOp(cropSize, cropSize))
+76:                         .add(new ResizeOp(imageSizeX, imageSizeY, ResizeOp.ResizeMethod.NEAREST_NEIGHBOR))
+77:                         .add(getPreprocessNormalizeOp())
+78:                         .build();
+79:         return imageProcessor.process(inputImageBuffer);
+82: 
+83:     // ---- Kolom pemanggilan model tflite ----
+84:     private MappedByteBuffer loadmodelfile(Activity activity) throws IOException {
+85:         String MODEL_NAME = "vegs.tflite";
+86:         AssetFileDescriptor fileDescriptor = activity.getAssets().openFd(MODEL_NAME);
+87:         FileInputStream inputStream = new FileInputStream(fileDescriptor.getFileDescriptor());
+88:         FileChannel fileChannel = inputStream.getChannel();
+93: 
+94:     void classifyImage(Bitmap bitmap){
+95:         int imageTensorIndex = 0;
+96:         int[] imageShape = tflite.getInputTensor(imageTensorIndex).shape(); // {1, height, width, 3}
+97:         imageSizeY = imageShape[1];
+98:         imageSizeX = imageShape[2];
+99:         DataType imageDataType = tflite.getInputTensor(imageTensorIndex).dataType();
+100: 
+101:         int probabilityTensorIndex = 0;
+102:         int[] probabilityShape =
+103:                 tflite.getOutputTensor(probabilityTensorIndex).shape(); // {1, NUM_CLASSES}
+104:         DataType probabilityDataType = tflite.getOutputTensor(probabilityTensorIndex).dataType();
+105: 
+106:         inputImageBuffer = new TensorImage(imageDataType);
+107:         outputProbabilityBuffer = TensorBuffer.createFixedSize(probabilityShape, probabilityDataType);
+108:         probabilityProcessor = new TensorProcessor.Builder().add(getPostprocessNormalizeOp()).build();
+109: 
+110:         inputImageBuffer = loadImage(bitmap);
+111: 
+112:         tflite.run(inputImageBuffer.getBuffer(),outputProbabilityBuffer.getBuffer().rewind());
+113: 
+114:     }
+115: 
+121:     // ---- Kolom postprocessing ----
+122:     public String showresult() {
+123:         try {
+124:             labels = FileUtil.loadLabels(context, "vegs.txt");
+125:         } catch (Exception e) {
+126:             e.printStackTrace();
+127:             return null;
+128:         }
+129:         Map<String, Float> labeledProbability =
+130:                 new TensorLabel(labels, probabilityProcessor.process(outputProbabilityBuffer))
+131:                         .getMapWithFloatValue();
+132:         float maxValueInMap = (Collections.max(labeledProbability.values()));
+133:         String result = null;
+
+=== END CASE C094
+
+=== CASE C095
+Model file: MobiTive/app/src/debug/assets/models/mobitive_mlp64_float32.tflite
+
+MODEL CONTRACT (read from the binary):
+{"inputs": [{"shape": [1, 2915], "dtype": "float32", "q": [0.0, 0]}], "outputs": [{"shape": [1, 2], "dtype": "float32", "q": [0.0, 0]}]}
+
+SOURCE EXCERPTS (line numbers from the file):
+// FILE MobiTive/app/src/main/java/com/example/mobitive/benchmark/ModelBenchmark.java
+31:             "mobitive_gru_fp16.tflite",
+32:             "mobitive_gru_dynamic_range.tflite",
+33:             "mobitive_gru64_float32.tflite",
+34:             "mobitive_mlp64_float32.tflite"
+35:     };
+36:     public static final int[] THREAD_COUNTS = {1, 2, 4};
+37:     public static final int WARMUP = 5;
+88:             try {
+89:                 String[] installed = app.getAssets().list("models");
+90:                 exists = installed != null && Arrays.asList(installed).contains(file);
+91:             } catch (IOException ex) {
+92:                 exists = false;
+93:             }
+94:             if (!exists) {
+107:                     options.setNumThreads(threads);
+108:                     try {
+109:                         interpreter = new Interpreter(model.buffer, options);
+110:                     } catch (Exception e) {
+111:                         throw new IllegalStateException("Cannot load model: " + e.getMessage(), e);
+112:                     }
+113:                     double initMs = elapsedMs(startInit);
+114:                     if (interpreter.getInputTensor(0).dataType() != DataType.FLOAT32 ||
+115:                             interpreter.getOutputTensor(0).dataType() != DataType.FLOAT32) {
+116:                         throw new IllegalArgumentException("Only float32 input/output supported");
+117:                     }
+118:                     int[] inShape = interpreter.getInputTensor(0).shape();
+119:                     int n = vector.length;
+120:                     if (!Arrays.equals(inShape, new int[]{1, 1, n}) &&
+121:                             !Arrays.equals(inShape, new int[]{1, n})) {
+122:                         throw new IllegalArgumentException("Model input " + Arrays.toString(inShape)
+123:                                 + " does not match " + n + " features");
+124:                     }
+125:                     if (!Arrays.equals(interpreter.getOutputTensor(0).shape(), new int[]{1,2})) {
+126:                         throw new IllegalArgumentException("Unsupported output shape");
+127:                     }
+128:                     Object input;
+129:                     if (inShape.length == 3) {
+130:                         input = new float[][][]{{vector.clone()}};
+131:                     } else {
+132:                         input = new float[][]{vector.clone()};
+133:                     }
+134:                     float[][] output = new float[1][2];
+135:                     for (int i = 0; i < WARMUP; i++) interpreter.run(input, output);
+136:                     List<Double> samples = new ArrayList<>(ITERATIONS);
+137:                     double cpuTotalMs = 0;
+138:                     for (int i = 0; i < ITERATIONS; i++) {
+139:                         long startCpuNs = Debug.threadCpuTimeNanos();
+140:                         long startNs = SystemClock.elapsedRealtimeNanos();
+141:                         interpreter.run(input, output);
+142:                         samples.add(elapsedMs(startNs));
+143:                         cpuTotalMs += (Debug.threadCpuTimeNanos() - startCpuNs) / 1_000_000.0;
+144:                     }
+166:                     summary.append(String.format(Locale.US,
+167:                             "%s (%d threads): p50 %.3f ms, p95 %.3f ms, init %.2f ms, malware %.4f\n",
+168:                             modelId, threads, p50, p95, initMs, prediction.malware));
+169:                 } catch (Exception e) {
+170:                     String error = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
+171:                     rows.add(prefix(epochMs, modelId, threads, -1) + WARMUP + "," + ITERATIONS +
+172:                             ",,,,,,,,,,ERROR," + csvQuote(error));
+// FILE MobiTive/app/src/main/java/com/example/mobitive/ml/ModelCatalog.java
+29:             new Choice("gru128_fp16", "GRU-128 FP16 · Smaller", "mobitive_gru_fp16.tflite", 1),
+30:             new Choice("gru128_dynamic", "GRU-128 Dynamic · Quantized", "mobitive_gru_dynamic_range.tflite", 1),
+31:             new Choice("gru64_fp32", "GRU-64 FP32 · Compact", "mobitive_gru64_float32.tflite", 1),
+32:             new Choice("mlp64_fp32", "MLP-64 FP32 · Lightweight", "mobitive_mlp64_float32.tflite", 1)
+33:     };
+34: 
+35:     private ModelCatalog() {}
+
+=== END CASE C095
+
+=== CASE C096
+Model file: app/src/main/assets/glaucoma_image_to_prediction.tflite
+
+MODEL CONTRACT (read from the binary):
+{"inputs": [{"shape": [1, 224, 224, 3], "dtype": "float32", "q": [0.0, 0]}], "outputs": [{"shape": [1, 1], "dtype": "float32", "q": [0.0, 0]}]}
+
+SOURCE EXCERPTS (line numbers from the file):
+// FILE app/src/main/java/com/glaucoma/ai/ui/information/InformationActivity.kt
+56: import org.tensorflow.lite.support.common.ops.NormalizeOp
+57: import org.tensorflow.lite.support.image.ImageProcessor
+58: import org.tensorflow.lite.support.image.TensorImage
+59: import org.tensorflow.lite.support.image.ops.ResizeOp
+60: import org.tensorflow.lite.support.tensorbuffer.TensorBuffer
+61: import java.io.File
+62: import java.io.FileInputStream
+72:     var downloadWhich = "1"
+73:     var localBitmap: Bitmap? = null
+74:     private lateinit var tflite: Interpreter
+75:     private val inputSize = 224
+76:     override fun getLayoutResource(): Int {
+77:         return R.layout.activity_information
+78:     }
+235:             if (originalBitmap == null) return
+236: 
+237:             // Scale down
+238:             val maxSize = 1080
+239:             val width = originalBitmap.width
+240:             val height = originalBitmap.height
+241:             val scale = if (width > height) maxSize.toFloat() / width else maxSize.toFloat() / height
+242:             val scaledBitmap = Bitmap.createScaledBitmap(
+243:                 originalBitmap,
+244:                 (width * scale).toInt(),
+245:                 (height * scale).toInt(),
+270:                 }
+271:             }
+272:             scaledBitmap.recycle()
+273:         } catch (e: Exception) {
+274:             e.printStackTrace()
+275:         }
+276:     }
+287:         BindingUtils.statusBarStyleBlack(this)
+288:         BindingUtils.styleSystemBars(this, getColor(R.color.black))
+289:         genderBottomSheet()
+290:         tflite = Interpreter(loadModelFile("glaucoma_image_to_prediction.tflite"))
+291: 
+292:     }
+293: 
+410: //                        Log.d("MODEL_OUTPUT", "Prediction Score: ${resultScanData?.confidence}")
+411:                     }
+412: 
+413:                 } catch (e: Exception) {
+414:                     e.printStackTrace()
+415:                 }
+416:             }
+447: 
+448: 
+449: //                        Log.d("MODEL_OUTPUT", "Prediction Score: ${resultScanData?.isGlaucoma}")
+450:                     } catch (e: Exception) {
+451:                         e.printStackTrace()
+452:                     }
+453:                 }
+460:         tensorImage.load(bitmap)
+461: 
+462:         val imageProcessor = ImageProcessor.Builder()
+463:             .add(ResizeOp(inputSize, inputSize, ResizeOp.ResizeMethod.BILINEAR))
+464:             .build()
+465:         val processedImage = imageProcessor.process(tensorImage)
+466: 
+467:         val inputBuffer = processedImage.buffer.rewind()
+468: 
+469:         val outputShape = tflite.getOutputTensor(0).shape()  // should be [1, 1]
+470:         val outputBuffer = TensorBuffer.createFixedSize(outputShape, DataType.FLOAT32)
+471: 
+472:         tflite.run(inputBuffer, outputBuffer.buffer.rewind())
+473: 
+474:         //Read scalar output = sigmoid = P(No Glaucoma) = P(class 1)
+475:         val outputs = outputBuffer.floatArray
+487:     private fun applySoftmax(logits: FloatArray): FloatArray {
+488:         val expValues = logits.map { Math.exp(it.toDouble()) }
+489:         val sumExp = expValues.sum()
+490:         return expValues.map { (it / sumExp).toFloat() }.toFloatArray()
+491:     }
+492: 
+493: 
+
+=== END CASE C096
+
+=== CASE C097
+Model file: app/build/intermediates/merged_ml_models/release/out/ssd_mobilenet_v1_1_metadata_1.tflite
+
+MODEL CONTRACT (read from the binary):
+{"inputs": [{"shape": [1, 300, 300, 3], "dtype": "uint8", "q": [0.0078125, 128]}], "outputs": [{"shape": [1, 10, 4], "dtype": "float32", "q": [0.0, 0]}, {"shape": [1, 10], "dtype": "float32", "q": [0.0, 0]}, {"shape": [1, 10], "dtype": "float32", "q": [0.0, 0]}, {"shape": [1], "dtype": "float32", "q": [0.0, 0]}]}
+
+SOURCE EXCERPTS (line numbers from the file):
+// FILE app/build/generated/ml_source_out/debug/com/example/soundify/ml/SsdMobilenetV11Metadata1.java
+21: import org.tensorflow.lite.support.image.BoundingBoxUtil;
+22: import org.tensorflow.lite.support.image.ImageProcessor;
+23: import org.tensorflow.lite.support.image.TensorImage;
+24: import org.tensorflow.lite.support.image.ops.ResizeOp;
+25: import org.tensorflow.lite.support.image.ops.ResizeOp.ResizeMethod;
+26: import org.tensorflow.lite.support.label.LabelUtil;
+27: import org.tensorflow.lite.support.metadata.MetadataExtractor;
+28: import org.tensorflow.lite.support.model.Model;
+58: 
+59:   private SsdMobilenetV11Metadata1(@NonNull Context context, @NonNull Model.Options options) throws
+60:       IOException {
+61:     model = Model.createModel(context, "ssd_mobilenet_v1_1_metadata_1.tflite", options);
+62:     MetadataExtractor extractor = new MetadataExtractor(model.getData());
+63:     ImageProcessor.Builder imageProcessorBuilder = new ImageProcessor.Builder()
+64:       .add(new ResizeOp(300, 300, ResizeMethod.NEAREST_NEIGHBOR))
+65:       .add(new NormalizeOp(new float[] {127.5f}, new float[] {127.5f}))
+66:       .add(new QuantizeOp(128f, 0.0078125f))
+67:       .add(new CastOp(DataType.UINT8));
+68:     imageProcessor = imageProcessorBuilder.build();
+69:     TensorProcessor.Builder locationsPostProcessorBuilder = new TensorProcessor.Builder()
+70:       .add(new DequantizeOp((float)0, (float)0.0))
+71:       .add(new NormalizeOp(new float[] {0.0f}, new float[] {1.0f}));
+72:     locationsPostProcessor = locationsPostProcessorBuilder.build();
+73:     TensorProcessor.Builder classesPostProcessorBuilder = new TensorProcessor.Builder()
+74:       .add(new DequantizeOp((float)0, (float)0.0))
+75:       .add(new NormalizeOp(new float[] {0.0f}, new float[] {1.0f}));
+76:     classesPostProcessor = classesPostProcessorBuilder.build();
+77:     labelmap = FileUtil.loadLabels(extractor.getAssociatedFile("labelmap.txt"));
+78:     TensorProcessor.Builder scoresPostProcessorBuilder = new TensorProcessor.Builder()
+79:       .add(new DequantizeOp((float)0, (float)0.0))
+80:       .add(new NormalizeOp(new float[] {0.0f}, new float[] {1.0f}));
+81:     scoresPostProcessor = scoresPostProcessorBuilder.build();
+82:     TensorProcessor.Builder numberOfDetectionsPostProcessorBuilder = new TensorProcessor.Builder()
+83:       .add(new DequantizeOp((float)0, (float)0.0))
+84:       .add(new NormalizeOp(new float[] {0.0f}, new float[] {1.0f}));
+85:     numberOfDetectionsPostProcessor = numberOfDetectionsPostProcessorBuilder.build();
+86:   }
+87: 
+102:     imageWidth = image.getWidth();
+103:     TensorImage processedimage = imageProcessor.process(image);
+104:     Outputs outputs = new Outputs(model);
+105:     model.run(new Object[] {processedimage.getBuffer()}, outputs.getBuffer());
+106:     return outputs;
+107:   }
+108: 
+114:   public Outputs process(@NonNull TensorBuffer image) {
+115:     TensorBuffer processedimage = image;
+116:     Outputs outputs = new Outputs(model);
+117:     model.run(new Object[] {processedimage.getBuffer()}, outputs.getBuffer());
+118:     return outputs;
+119:   }
+120: 
+128:     private TensorBuffer numberOfDetections;
+129: 
+130:     private Outputs(Model model) {
+131:       this.locations = TensorBuffer.createFixedSize(model.getOutputTensorShape(0), DataType.FLOAT32);
+132:       this.classes = TensorBuffer.createFixedSize(model.getOutputTensorShape(1), DataType.FLOAT32);
+133:       this.scores = TensorBuffer.createFixedSize(model.getOutputTensorShape(2), DataType.FLOAT32);
+134:       this.numberOfDetections = TensorBuffer.createFixedSize(model.getOutputTensorShape(3), DataType.FLOAT32);
+135:     }
+136: 
+137:     @NonNull
+151: 
+152:     @NonNull
+153:     private List<String> getClassesAsStringList() {
+154:       return LabelUtil.mapValueToLabels(classes, labelmap, 0);
+155:     }
+156: 
+157:     @NonNull
+// FILE app/build/generated/ml_source_out/release/com/example/soundify/ml/SsdMobilenetV11Metadata1.java
+21: import org.tensorflow.lite.support.image.BoundingBoxUtil;
+22: import org.tensorflow.lite.support.image.ImageProcessor;
+23: import org.tensorflow.lite.support.image.TensorImage;
+24: import org.tensorflow.lite.support.image.ops.ResizeOp;
+25: import org.tensorflow.lite.support.image.ops.ResizeOp.ResizeMethod;
+26: import org.tensorflow.lite.support.label.LabelUtil;
+27: import org.tensorflow.lite.support.metadata.MetadataExtractor;
+28: import org.tensorflow.lite.support.model.Model;
+58: 
+59:   private SsdMobilenetV11Metadata1(@NonNull Context context, @NonNull Model.Options options) throws
+60:       IOException {
+61:     model = Model.createModel(context, "ssd_mobilenet_v1_1_metadata_1.tflite", options);
+62:     MetadataExtractor extractor = new MetadataExtractor(model.getData());
+63:     ImageProcessor.Builder imageProcessorBuilder = new ImageProcessor.Builder()
+64:       .add(new ResizeOp(300, 300, ResizeMethod.NEAREST_NEIGHBOR))
+65:       .add(new NormalizeOp(new float[] {127.5f}, new float[] {127.5f}))
+66:       .add(new QuantizeOp(128f, 0.0078125f))
+67:       .add(new CastOp(DataType.UINT8));
+68:     imageProcessor = imageProcessorBuilder.build();
+69:     TensorProcessor.Builder locationsPostProcessorBuilder = new TensorProcessor.Builder()
+70:       .add(new DequantizeOp((float)0, (float)0.0))
+71:       .add(new NormalizeOp(new float[] {0.0f}, new float[] {1.0f}));
+72:     locationsPostProcessor = locationsPostProcessorBuilder.build();
+73:     TensorProcessor.Builder classesPostProcessorBuilder = new TensorProcessor.Builder()
+74:       .add(new DequantizeOp((float)0, (float)0.0))
+75:       .add(new NormalizeOp(new float[] {0.0f}, new float[] {1.0f}));
+76:     classesPostProcessor = classesPostProcessorBuilder.build();
+77:     labelmap = FileUtil.loadLabels(extractor.getAssociatedFile("labelmap.txt"));
+78:     TensorProcessor.Builder scoresPostProcessorBuilder = new TensorProcessor.Builder()
+79:       .add(new DequantizeOp((float)0, (float)0.0))
+80:       .add(new NormalizeOp(new float[] {0.0f}, new float[] {1.0f}));
+81:     scoresPostProcessor = scoresPostProcessorBuilder.build();
+82:     TensorProcessor.Builder numberOfDetectionsPostProcessorBuilder = new TensorProcessor.Builder()
+83:       .add(new DequantizeOp((float)0, (float)0.0))
+84:       .add(new NormalizeOp(new float[] {0.0f}, new float[] {1.0f}));
+85:     numberOfDetectionsPostProcessor = numberOfDetectionsPostProcessorBuilder.build();
+86:   }
+87: 
+102:     imageWidth = image.getWidth();
+103:     TensorImage processedimage = imageProcessor.process(image);
+104:     Outputs outputs = new Outputs(model);
+105:     model.run(new Object[] {processedimage.getBuffer()}, outputs.getBuffer());
+106:     return outputs;
+107:   }
+108: 
+114:   public Outputs process(@NonNull TensorBuffer image) {
+115:     TensorBuffer processedimage = image;
+116:     Outputs outputs = new Outputs(model);
+117:     model.run(new Object[] {processedimage.getBuffer()}, outputs.getBuffer());
+118:     return outputs;
+119:   }
+120: 
+128:     private TensorBuffer numberOfDetections;
+129: 
+130:     private Outputs(Model model) {
+131:       this.locations = TensorBuffer.createFixedSize(model.getOutputTensorShape(0), DataType.FLOAT32);
+132:       this.classes = TensorBuffer.createFixedSize(model.getOutputTensorShape(1), DataType.FLOAT32);
+133:       this.scores = TensorBuffer.createFixedSize(model.getOutputTensorShape(2), DataType.FLOAT32);
+134:       this.numberOfDetections = TensorBuffer.createFixedSize(model.getOutputTensorShape(3), DataType.FLOAT32);
+135:     }
+136: 
+137:     @NonNull
+151: 
+152:     @NonNull
+153:     private List<String> getClassesAsStringList() {
+154:       return LabelUtil.mapValueToLabels(classes, labelmap, 0);
+155:     }
+156: 
+157:     @NonNull
+// FILE app/src/main/java/com/example/soundify/ml/SsdMobilenetV11Metadata1.kt
+5: import org.tensorflow.lite.support.common.ops.NormalizeOp
+6: import org.tensorflow.lite.support.image.ImageProcessor
+7: import org.tensorflow.lite.support.image.TensorImage
+8: import org.tensorflow.lite.support.image.ops.ResizeOp
+9: import org.tensorflow.lite.support.tensorbuffer.TensorBuffer
+10: import org.tensorflow.lite.DataType
+11: 
+12: class SsdMobilenetV11Metadata1Impl private constructor(private val model: org.tensorflow.lite.Interpreter) {
+13:     companion object {
+14:         fun newInstance(context: Context): SsdMobilenetV11Metadata1Impl {
+15:             val modelFile = FileUtil.loadMappedFile(context, "ssd_mobilenet_v1_1_metadata_1.tflite")
+16:             val interpreter = org.tensorflow.lite.Interpreter(modelFile)
+17:             return SsdMobilenetV11Metadata1Impl(interpreter)
+18:         }
+21:     fun process(image: TensorImage): ModelOutput {
+22:         try {
+23:             // Create output tensors with correct shapes based on model output
+24:             val outputLocations = Array(1) { Array(10) { FloatArray(4) } }
+25:             val outputClasses = Array(1) { FloatArray(10) }
+26:             val outputScores = Array(1) { FloatArray(10) }
+27:             
+28:             // Create output map with proper tensor buffers
+29:             val outputs = mapOf(
+36:             model.runForMultipleInputsOutputs(arrayOf(image.buffer), outputs)
+37:             
+38:             // Convert to 1D arrays
+39:             val locations1D = FloatArray(10 * 4)
+40:             val classes1D = FloatArray(10)
+41:             val scores1D = FloatArray(10)
+42:             
+43:             for (i in 0 until 10) {
+44:                 for (j in 0 until 4) {
+50:             
+51:             return object : ModelOutput {
+52:                 override val locationsAsTensorBuffer: TensorBuffer
+53:                     get() = TensorBuffer.createFixedSize(intArrayOf(1, 10, 4), DataType.FLOAT32).apply {
+54:                         loadArray(locations1D)
+55:                     }
+56:                 override val classesAsTensorBuffer: TensorBuffer
+57:                     get() = TensorBuffer.createFixedSize(intArrayOf(1, 10), DataType.FLOAT32).apply {
+58:                         loadArray(classes1D)
+59:                     }
+60:                 override val scoresAsTensorBuffer: TensorBuffer
+61:                     get() = TensorBuffer.createFixedSize(intArrayOf(1, 10), DataType.FLOAT32).apply {
+62:                         loadArray(scores1D)
+63:                     }
+64:             }
+65:         } catch (e: Exception) {
+66:             e.printStackTrace()
+67:             throw e
+68:         }
+
+=== END CASE C097
+
+=== CASE C098
+Model file: ml-training/models/habit_success_classifier.tflite
+
+MODEL CONTRACT (read from the binary):
+{"inputs": [{"shape": [1, 8], "dtype": "float32", "q": [0.0, 0]}], "outputs": [{"shape": [1, 1], "dtype": "float32", "q": [0.0, 0]}]}
+
+SOURCE EXCERPTS (line numbers from the file):
+// FILE app/src/main/java/com/example/evolvix/domain/ai/HabitPredictor.kt
+25:      * Returns the probability (0.0 … 1.0) that the user will successfully complete the
+26:      * habit, given a pre-computed [HabitFeatures] vector.
+27:      *
+28:      * Backed by `habit_success_classifier.tflite` in [TfliteHabitPredictor];
+29:      * [MathHabitPredictor] provides a rule-based fallback so the interface remains
+30:      * implementable without TFLite (Strategy + Dependency Inversion).
+31:      */
+384:      * - 1.0 → very easy (thriving: long streak, high rate30d).
+385:      * - 5.0 → very hard (struggling: zero streak, low rate7d).
+386:      *
+387:      * ⚠ **Observational caveat (thesis):** The model is trained on *synthetic* labels
+388:      * derived from behavioral priors (completion rates, streak length) and predicts
+389:      * *expected self-reported difficulty*, not objective task complexity. Present as
+390:      * "predicted perceived difficulty" in all thesis documentation.
+// FILE app/src/main/java/com/example/evolvix/domain/ai/TfliteHabitPredictor.kt
+15:  * TFLite-backed implementation of [HabitPredictor] (Phase 6.5).
+16:  *
+17:  * Owns four [Interpreter] instances loaded from `app/src/main/assets/`:
+18:  *  - `habit_success_classifier.tflite`     — binary success probability (Model 1); retrained R6
+19:  *    (2026-05-26) with `recentAvgDifficulty` as 8th feature (acc=0.8240, AUC=0.8939).
+20:  *  - `habit_icon_classifier.tflite`        — 17-class icon classifier (Model 2).
+21:  *  - `reminder_template_classifier.tflite` — 15-class reminder template (Model 3); retrained R1
+64: 
+65:     private val reminderMean: FloatArray
+66:     private val reminderScale: FloatArray
+67:     private val reminderLabels: List<String>
+68: 
+69:     private val abandonmentMean: FloatArray
+70:     private val abandonmentScale: FloatArray
+96:     private val skipReasonMean: FloatArray
+97:     private val skipReasonScale: FloatArray
+98:     /** Ordered list of [com.example.evolvix.data.model.SkipReason] names as stored in `skip_reason_scaler.json`. */
+99:     private val skipReasonClassLabels: List<String>
+100: 
+101:     // Phase 9.6
+102:     private val engagementWindowMean: FloatArray
+106:     private val clusterMean: FloatArray
+107:     private val clusterScale: FloatArray
+108:     private val clusterCentroids: Array<FloatArray>   // 4 × 5, standardized space
+109:     private val clusterLabels: List<String>            // indexed by centroid row
+110:     /** Per-feature training medians; read by [BehavioralClusterUseCase] for null-substitution. */
+111:     override val clusterTrainingMedians: FloatArray
+112: 
+113:     private val iconVocabIndex: Map<String, Int>
+114:     private val iconIdfWeights: FloatArray
+115:     private val iconLabels: List<String>
+116:     private val iconNgramSizes: IntArray
+117: 
+118:     init {
+119:         // Load every asset defensively — any single failure must not crash the app;
+120:         // affected ML methods fall back to [mathFallback] and the rest still works.
+121:         successInterpreter = tryLoadModel(context, "habit_success_classifier.tflite")
+122:         iconInterpreter = tryLoadModel(context, "habit_icon_classifier.tflite")
+123:         reminderInterpreter = tryLoadModel(context, "reminder_template_classifier.tflite")
+124:         abandonmentInterpreter = tryLoadModel(context, "habit_abandonment_classifier.tflite")
+133:         engagementWindowInterpreter = tryLoadModel(context, "engagement_window_regressor.tflite")
+134: 
+135:         val successJson = readJsonAsset(context, "success_scaler.json")
+136:         successMean = successJson?.toFloatArray("mean") ?: FloatArray(SUCCESS_FEATURE_COUNT)
+137:         successScale = successJson?.toFloatArray("scale") ?: FloatArray(SUCCESS_FEATURE_COUNT) { 1f }
+138: 
+139:         val reminderJson = readJsonAsset(context, "reminder_scaler.json")
+140:         reminderMean = reminderJson?.toFloatArray("mean") ?: FloatArray(REMINDER_FEATURE_COUNT)
+141:         reminderScale = reminderJson?.toFloatArray("scale") ?: FloatArray(REMINDER_FEATURE_COUNT) { 1f }
+142:         reminderLabels = reminderJson?.toStringList("label_names") ?: emptyList()
+143: 
+144:         val abandonmentJson = readJsonAsset(context, "abandonment_scaler.json")
+145:         abandonmentMean = abandonmentJson?.toFloatArray("mean") ?: FloatArray(ABANDONMENT_FEATURE_COUNT)
+146:         abandonmentScale = abandonmentJson?.toFloatArray("scale") ?: FloatArray(ABANDONMENT_FEATURE_COUNT) { 1f }
+147: 
+148:         val streakBreakJson = readJsonAsset(context, "streak_break_scaler.json")
+149:         streakBreakMean = streakBreakJson?.toFloatArray("mean") ?: FloatArray(STREAK_BREAK_FEATURE_COUNT)
+150:         streakBreakScale = streakBreakJson?.toFloatArray("scale") ?: FloatArray(STREAK_BREAK_FEATURE_COUNT) { 1f }
+151: 
+152:         val weeklyForecastJson = readJsonAsset(context, "weekly_forecast_scaler.json")
+153:         weeklyForecastMean = weeklyForecastJson?.toFloatArray("mean") ?: FloatArray(WEEKLY_FORECAST_FEATURE_COUNT)
+154:         weeklyForecastScale = weeklyForecastJson?.toFloatArray("scale") ?: FloatArray(WEEKLY_FORECAST_FEATURE_COUNT) { 1f }
+155: 
+156:         val spilloverJson = readJsonAsset(context, "spillover_scaler.json")
+157:         spilloverMean = spilloverJson?.toFloatArray("mean") ?: FloatArray(SPILLOVER_FEATURE_COUNT)
+158:         spilloverScale = spilloverJson?.toFloatArray("scale") ?: FloatArray(SPILLOVER_FEATURE_COUNT) { 1f }
+159: 
+160:         val reminderLiftJson = readJsonAsset(context, "reminder_lift_scaler.json")
+161:         reminderLiftMean = reminderLiftJson?.toFloatArray("mean") ?: FloatArray(REMINDER_LIFT_FEATURE_COUNT)
+162:         reminderLiftScale = reminderLiftJson?.toFloatArray("scale") ?: FloatArray(REMINDER_LIFT_FEATURE_COUNT) { 1f }
+163: 
+164:         val snoozeDisengagementJson = readJsonAsset(context, "snooze_disengagement_scaler.json")
+165:         snoozeDisengagementMean = snoozeDisengagementJson?.toFloatArray("mean") ?: FloatArray(SNOOZE_DISENGAGEMENT_FEATURE_COUNT)
+166:         snoozeDisengagementScale = snoozeDisengagementJson?.toFloatArray("scale") ?: FloatArray(SNOOZE_DISENGAGEMENT_FEATURE_COUNT) { 1f }
+167: 
+168:         // Phase 9.3 — TargetAdjustmentRegressor scaler
+169:         val targetChangeJson = readJsonAsset(context, "target_change_scaler.json")
+170:         targetChangeMean = targetChangeJson?.toFloatArray("mean") ?: FloatArray(TARGET_CHANGE_FEATURE_COUNT)
+171:         targetChangeScale = targetChangeJson?.toFloatArray("scale") ?: FloatArray(TARGET_CHANGE_FEATURE_COUNT) { 1f }
+172: 
+173:         // Phase 9.4 — PerceivedDifficultyRegressor scaler
+174:         val difficultyJson = readJsonAsset(context, "perceived_difficulty_scaler.json")
+175:         difficultyMean = difficultyJson?.toFloatArray("mean") ?: FloatArray(DIFFICULTY_FEATURE_COUNT)
+176:         difficultyScale = difficultyJson?.toFloatArray("scale") ?: FloatArray(DIFFICULTY_FEATURE_COUNT) { 1f }
+177: 
+178:         // Phase 9.5 — SkipReasonClassifier scaler + class labels
+179:         val skipReasonJson = readJsonAsset(context, "skip_reason_scaler.json")
+180:         skipReasonMean = skipReasonJson?.toFloatArray("mean") ?: FloatArray(SKIP_REASON_FEATURE_COUNT)
+181:         skipReasonScale = skipReasonJson?.toFloatArray("scale") ?: FloatArray(SKIP_REASON_FEATURE_COUNT) { 1f }
+182:         skipReasonClassLabels = skipReasonJson?.toStringList("class_labels") ?: emptyList()
+183: 
+184:         // Phase 9.6 — EngagementWindowRegressor scaler
+185:         val engagementWindowJson = readJsonAsset(context, "engagement_window_scaler.json")
+186:         engagementWindowMean = engagementWindowJson?.toFloatArray("mean") ?: FloatArray(ENGAGEMENT_WINDOW_FEATURE_COUNT)
+187:         engagementWindowScale = engagementWindowJson?.toFloatArray("scale") ?: FloatArray(ENGAGEMENT_WINDOW_FEATURE_COUNT) { 1f }
+188: 
+189:         // habit_clusters.json carries everything needed for K-Means inference —
+190:         // no Interpreter is loaded because nearest-centroid math is done in Kotlin.
+191:         val clusterJson = readJsonAsset(context, "habit_clusters.json")
+192:         clusterMean           = clusterJson?.toFloatArray("feature_means")    ?: FloatArray(CLUSTER_FEATURE_COUNT)
+193:         clusterScale          = clusterJson?.toFloatArray("feature_scales")   ?: FloatArray(CLUSTER_FEATURE_COUNT) { 1f }
+194:         clusterCentroids      = clusterJson?.toFloatMatrix("centroids")        ?: emptyArray()
+195:         clusterLabels         = clusterJson?.toStringList("labels")            ?: emptyList()
+196:         clusterTrainingMedians = clusterJson?.toFloatArray("training_medians") ?: FloatArray(CLUSTER_FEATURE_COUNT)
+197: 
+198:         val iconJson = readJsonAsset(context, "icon_vocab.json")
+199:         val vocab = iconJson?.toStringList("vocabulary") ?: emptyList()
+200:         iconVocabIndex = vocab.withIndex().associate { (i, token) -> token to i }
+201:         iconIdfWeights = iconJson?.toFloatArray("idf_weights") ?: FloatArray(vocab.size) { 1f }
+202:         iconLabels = iconJson?.toStringList("labels") ?: emptyList()
+203:         iconNgramSizes = iconJson?.toIntArray("ngram_sizes") ?: intArrayOf(2, 3)
+204:     }
+205: 
+206:     // ── Phase 6.5 — TFLite ML methods ────────────────────────────────────────
+213:     override fun predictSuccess(features: HabitFeatures): Float {
+214:         val interp = successInterpreter ?: return mathFallback.predictSuccess(features)
+215:         return try {
+216:             val raw = features.toFloatArray()
+217:             val scaled = standardScale(raw, successMean, successScale)
+218:             val input = Array(1) { scaled }
+
+=== END CASE C098
+
+=== CASE C099
+Model file: application/app/build/intermediates/assets/debug/mergeDebugAssets/tcnae40_.tflite
+
+MODEL CONTRACT (read from the binary):
+{"inputs": [{"shape": [1, 1, 1], "dtype": "float32", "q": [0.0, 0]}], "outputs": [{"shape": [1, 1, 1], "dtype": "float32", "q": [0.0, 0]}]}
+
+SOURCE EXCERPTS (line numbers from the file):
+// FILE application/app/src/main/java/org/tensorflow/lite/examples/imageclassification/fragments/CameraFragment.java
+100:         try {
+101:             tfliteInterpreter = new Interpreter(loadModelFile(assetManager));
+102: 
+103:         } catch (IOException e) {
+104:             e.printStackTrace();
+105:         }
+106: 
+109: 
+110:     // Load the TFLite model file
+111:     private MappedByteBuffer loadModelFile(AssetManager assetManager) throws IOException {
+112:         AssetFileDescriptor fileDescriptor = assetManager.openFd("tcnae40_.tflite");
+113:         FileInputStream inputStream = new FileInputStream(fileDescriptor.getFileDescriptor());
+114:         FileChannel fileChannel = inputStream.getChannel();
+115:         long startOffset = fileDescriptor.getStartOffset();
+129: 
+130:         // Assuming the data is of type float32
+131:         FloatBuffer floatBuffer = byteBuffer.asFloatBuffer();
+132:         float[] floatArray = new float[floatBuffer.remaining()];
+133:         floatBuffer.get(floatArray);
+134: 
+135:         return floatArray;
+143: 
+144: 
+145:         // Example input data for the anomaly detection model
+146:         //float[] inputData = new float[]{/* Fill with your actual data */};
+147:         float[] inputData = loadNumpyFile(assetManager, "timeSeriesData/mg3.npy");
+148: 
+149:         // Output array (assuming model output is a single float value)
+150:         //float[][] outputData = new float[1][1];
+151:         float[] outputData = loadNumpyFile(assetManager, "timeSeriesData/anomaly_labels3.npy");
+152: 
+153: 
+154:         // Run the model
+155:         if (tfliteInterpreter != null) {
+156:             tfliteInterpreter.run(inputData, outputData);
+157: 
+158:             // Handle the output for anomaly detection
+159: //            float prediction = outputData[0][0];
+262:                         try {
+263:                             benchmarkAnomalyDetection();
+264:                         }
+265:                         catch (IOException e) {
+266:                             throw new RuntimeException(e);
+267:                         }
+268:                     } else {
+295: 
+296:                 // Build and bind the camera use cases
+297:                 bindCameraUseCases();
+298:             } catch (ExecutionException | InterruptedException e) {
+299:                 e.printStackTrace();
+300:             }
+301:         }, ContextCompat.getMainExecutor(requireContext()));
+362:             preview.setSurfaceProvider(
+363:                     fragmentCameraBinding.viewFinder.getSurfaceProvider()
+364:             );
+365:         } catch (Exception exc) {
+366:             Log.e(TAG, "Use case binding failed", exc);
+367:         }
+368:     }
+379:         try {
+380:             inputStream = assetManager.open(filePath);
+381:             bitmap = BitmapFactory.decodeStream(inputStream);
+382:         } catch (IOException e) {
+383:             e.printStackTrace();
+384:         } finally {
+385:             if (inputStream != null) {
+386:                 try {
+387:                     inputStream.close();
+388:                 } catch (IOException e) {
+389:                     e.printStackTrace();
+390:                 }
+391:             }
+445:             fragmentCameraBinding.bottomSheetLayout.benchmarkResults.setText("TIME TAKEN: " + totalTime + "ms" + "   AMOUNT IMAGES: " + amountImages);
+446: 
+447: 
+448:         } catch (IOException e) {
+449:             e.printStackTrace();
+450:         }
+451: 
+
+=== END CASE C099
+
+=== CASE C100
+Model file: app/src/main/assets/dermavision.tflite
+
+MODEL CONTRACT (read from the binary):
+{"inputs": [{"shape": [1, 224, 224, 3], "dtype": "float32", "q": [0.0, 0]}], "outputs": [{"shape": [1, 1], "dtype": "float32", "q": [0.0, 0]}]}
+
+SOURCE EXCERPTS (line numbers from the file):
+// FILE app/src/main/java/com/bolo101/dermavision/ml/Classifier.kt
+13: class Classifier(private val context: Context) {
+14: 
+15:     companion object {
+16:         private const val MODEL_FILE      = "dermavision.tflite"
+17:         private const val IMG_SIZE        = 224
+18:         const val        THRESHOLD        = 0.35f
+19:         private const val NUM_CHANNELS    = 3
+20:         private const val BYTES_PER_FLOAT = 4
+37: 
+38:     fun classify(uri: Uri): ClassificationResult {
+39:         val bitmap  = loadBitmapFromUri(uri)
+40:         val scaled  = Bitmap.createScaledBitmap(bitmap, IMG_SIZE, IMG_SIZE, true)
+41:         val resized = scaled.copy(Bitmap.Config.ARGB_8888, false)
+42: 
+43:         android.util.Log.d("DermaVision", "Bitmap config: ${resized.config} ${resized.width}x${resized.height}")
+52:         val b0 = input.getFloat(8)
+53:         android.util.Log.d("DermaVision", "Premier pixel RGB: R=$r0 G=$g0 B=$b0")
+54: 
+55:         val output = Array(1) { FloatArray(1) }
+56:         interpreter.run(input, output)
+57: 
+58:         val score = output[0][0]
+59:         android.util.Log.d("DermaVision", "Score brut: $score")
+77:     }
+78: 
+79:     private fun bitmapToByteBuffer(bitmap: Bitmap): ByteBuffer {
+80:         val bufferSize = 1 * IMG_SIZE * IMG_SIZE * NUM_CHANNELS * BYTES_PER_FLOAT
+81:         val buffer = ByteBuffer
+82:             .allocateDirect(bufferSize)
+83:             .also { it.order(ByteOrder.nativeOrder()) }
+84: 
+85:         val pixels = IntArray(IMG_SIZE * IMG_SIZE)
+86:         bitmap.getPixels(pixels, 0, IMG_SIZE, 0, 0, IMG_SIZE, IMG_SIZE)
+87: 
+88:         val nonZero = pixels.count { it != 0 }
+89:         android.util.Log.d("DermaVision", "Pixels non-nuls: $nonZero / ${pixels.size}")
+96: 
+97:         buffer.rewind() //flush image buffer
+98: 
+99:         android.util.Log.d("DermaVision", "Buffer après rewind: position=${buffer.position()} remaining=${buffer.remaining()} attendu=$bufferSize")
+100: 
+101:         return buffer
+102:     }
+
+=== END CASE C100

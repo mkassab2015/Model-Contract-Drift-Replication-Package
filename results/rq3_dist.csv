@@ -1,0 +1,10 @@
+chk_overall,A,B,C_sample,All
+INCONSISTENT,85,7,19,111
+adaptive,154,11,30,195
+consistent,282,105,103,490
+dynamic_name,91,18,56,165
+framework_managed,64,25,27,116
+not_checkable,371,96,132,599
+orphan,387,114,166,667
+other_language,208,45,31,284
+All,1642,421,564,2627

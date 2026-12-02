@@ -1,0 +1,7 @@
+,n,share,share | no co-change
+out_shape,623,0.71,0.758
+in_shape,391,0.446,0.352
+out_dtype,115,0.131,0.102
+in_quant,84,0.096,0.099
+n_tensors,80,0.091,0.043
+in_dtype,76,0.087,0.082

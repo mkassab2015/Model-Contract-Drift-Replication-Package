@@ -1,0 +1,21 @@
+,all,dedup
+updates (new bytes),1667,1459
+repositories,599,574
+contract-changing updates,877,764
+repositories with a contract change,479,454
+contract-changing share,"52.6% [48.8, 56.5]","52.4% [48.7, 56.3]"
+co-change same commit | changed,"45.8% [40.9, 50.6]","47.6% [42.9, 52.6]"
+co-change within 5 commits | changed,"55.3% [50.2, 60.6]","56.4% [51.0, 61.7]"
+no co-change within 5 commits | changed,"44.7% [39.4, 49.8]","43.6% [38.2, 49.0]"
+co-change within 5 commits | unchanged,"50.5% [44.1, 56.9]","50.8% [44.4, 57.1]"
+contract-changing updates without a dependent Java/Kotlin file,251,215
+contract-changing updates with dependent code,626,549
+"co-change same commit | changed, dependent code","64.2% [58.8, 69.6]","66.3% [60.8, 71.6]"
+"co-change within 5 commits | changed, dependent code","77.5% [72.0, 82.4]","78.5% [72.9, 83.8]"
+"no co-change within 5 commits | changed, dependent code","22.5% [17.4, 27.9]","21.5% [16.3, 26.9]"
+"no co-change within 5 commits | changed, dependent code (complement of the interval above)","22.5% [17.6, 28.0]","21.5% [16.2, 27.1]"
+"no co-change within 5 commits | changed, dependent code (count)",141,118
+"co-change same commit | unchanged, dependent code","49.0% [43.7, 54.5]","48.8% [43.3, 54.6]"
+"co-change within 5 commits | unchanged, dependent code","71.6% [65.4, 77.3]","72.6% [67.0, 78.0]"
+INCONSISTENT right after | changed,"7.8% [5.4, 10.4]","7.2% [4.9, 9.8]"
+"INCONSISTENT right after | changed, checkable","18.9% [13.5, 24.5]","17.4% [12.1, 23.0]"

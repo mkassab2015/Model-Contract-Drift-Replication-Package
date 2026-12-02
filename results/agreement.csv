@@ -1,0 +1,4 @@
+pair,n,kappa,raw agreement,n (both decided),kappa (both decided)
+human vs gpt,80,0.605,0.712,52,0.568
+human vs claude,80,0.888,0.925,61,0.908
+gpt vs claude,80,0.607,0.712,52,0.659

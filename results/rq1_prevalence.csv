@@ -1,0 +1,8 @@
+,0
+updates (new bytes),2729
+repositories,975
+contract-changing updates,1015
+repositories with a contract change,544
+contract-changing share,"37.2% [33.2, 41.0]"
+"contract-changing share, one update per (old, new) hash","36.6% [32.4, 40.7]"
+updates after deduplication,2369

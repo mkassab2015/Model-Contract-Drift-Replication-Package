@@ -1,0 +1,684 @@
+You are an annotator in a software engineering research study. You label whether the source code of an Android app agrees with the input/output contract of the on-device ML model it loads. Follow the codebook exactly. Judge only from the material shown. Use an empty `elements` list and a null `effect` unless the verdict is `inconsistent`.
+
+CODEBOOK
+# Codebook: model–code contract consistency (v1.0, frozen before labelling)
+
+Each case shows (a) the contract of an on-device model as read from the model binary at one commit
+(input/output tensor shapes, dtypes, quantization) and (b) excerpts of the Android source files that
+load that model at the same commit. Label the case on the dimensions below. Judge only from what is
+shown; when the excerpt does not show enough, use `cannot_tell`.
+
+## D1. Verdict (required)
+- `consistent` — every hard-coded assumption visible in the code agrees with the model contract.
+- `inconsistent` — at least one hard-coded assumption contradicts the contract, so inference would
+  throw, read the wrong memory, or produce wrongly interpreted output (e.g., 4 classes but 1 label).
+- `adaptive` — the code reads the relevant shapes/dtypes from the interpreter at runtime
+  (e.g., `getInputTensor(0).shape()`), so it adapts to the model; no contradicting literal remains.
+- `cannot_tell` — the excerpt is insufficient, or the code shown does not use this model.
+
+## D2. Contract element at fault (only when D1 = inconsistent; choose all that apply)
+- `input_shape` — input size/resolution or element count differs (buffer size, resize target, array dims).
+- `input_dtype` — element type or bytes per element differ (e.g., float32 buffer for a uint8 model).
+- `quantization` — scale/zero-point assumptions differ (e.g., float normalization fed to an int8 model).
+- `output_shape` — output array shape or element count differs.
+- `output_dtype` — output element type differs.
+- `label_count` — number of labels differs from the number of output classes (±1 for a background class is allowed).
+- `tensor_count` — number of input/output tensors differs from what the code passes.
+- `other` — describe in the note.
+
+## D3. Expected runtime effect (only when D1 = inconsistent)
+- `crash` — an exception escapes and would crash or abort the feature.
+- `silent_degradation` — the error is caught and the app falls back, or results are silently wrong.
+- `unclear`
+
+## D4. Note
+One sentence citing the line(s) that justify the label.
+
+## Worked examples
+1. Model input [1,224,224,3] float32. Code: `allocateDirect(4*224*224*3)`, `ResizeOp(224,224)`,
+   output `Array(1){FloatArray(1001)}`; model output [1,1001]. → D1 consistent.
+2. Model output [1,192] float32. Code: `val out = Array(1){FloatArray(128)}; interp.run(buf, out)`
+   inside `try { … } catch (e: Exception) { fallback() }`. → D1 inconsistent, D2 output_shape,
+   D3 silent_degradation.
+3. Model input [1,320,320,3] uint8. Code: `val shape = interpreter.getInputTensor(0).shape()` and the
+   buffer is sized from `shape`. → D1 adaptive.
+4. Model output [1,4]. Code loads `labels.txt` with 1 line and indexes `labels[argmax]`. → D1
+   inconsistent, D2 label_count, D3 crash.
+5. Excerpt shows only an import and a file name string; no buffer, array or resize code. → cannot_tell.
+
+
+ANSWER FORMAT (strict)
+Label every case below independently. Reply with ONE code block and nothing else. Inside it, write exactly one JSON object per line, one line per case, in the order given, with these keys:
+{"case_id": "C001", "verdict": "consistent|inconsistent|adaptive|cannot_tell", "elements": [], "effect": null, "note": "one sentence citing the lines"}
+`elements` uses only: input_shape, input_dtype, quantization, output_shape, output_dtype, label_count, tensor_count, other. `effect` is one of crash, silent_degradation, unclear, or null. Do not use tools, web search, or outside knowledge of these repositories.
+
+BATCH 05: 10 cases (C043 to C069)
+
+=== CASE C043
+Model file: app/src/main/assets/automix_v2.tflite
+
+MODEL CONTRACT (read from the binary):
+{"inputs": [{"shape": [1, 431, 128, 1], "dtype": "float32", "q": [0.0, 0]}, {"shape": [1, 431, 128, 1], "dtype": "float32", "q": [0.0, 0]}, {"shape": [1, 32], "dtype": "float32", "q": [0.0, 0]}], "outputs": [{"shape": [1, 1], "dtype": "float32", "q": [0.0, 0]}, {"shape": [1, 1], "dtype": "float32", "q": [0.0, 0]}, {"shape": [1, 6], "dtype": "float32", "q": [0.0, 0]}, {"shape": [1, 1], "dtype": "float32", "q": [0.0, 0]}, {"shape": [1, 1], "dtype": "float32", "q": [0.0, 0]}]}
+
+SOURCE EXCERPTS (line numbers from the file):
+// FILE app/src/main/kotlin/com/liquidmusicglass/automix/ModelLoader.kt
+8: object ModelLoader {
+9: 
+10:     fun load(context: Context): Interpreter {
+11:         context.assets.openFd("automix_v2.tflite").use { fileDescriptor ->
+12:             fileDescriptor.createInputStream().channel.use { channel ->
+13:                 val mapped: MappedByteBuffer = channel.map(
+14:                     FileChannel.MapMode.READ_ONLY,
+
+=== END CASE C043
+
+=== CASE C049
+Model file: lite/examples/reinforcement_learning/android/app/src/main/assets/planestrike_tf_agents.tflite
+
+MODEL CONTRACT (read from the binary):
+{"inputs": [{"shape": [1], "dtype": "int32", "q": [0.0, 0]}, {"shape": [1], "dtype": "float32", "q": [0.0, 0]}, {"shape": [1, 8, 8], "dtype": "float32", "q": [0.0, 0]}, {"shape": [1], "dtype": "float32", "q": [0.0, 0]}], "outputs": [{"shape": [1], "dtype": "int32", "q": [0.0, 0]}]}
+
+SOURCE EXCERPTS (line numbers from the file):
+// FILE lite/examples/reinforcement_learning/android/app/src/main/java/org/tensorflow/lite/examples/reinforcementlearning/Constants.java
+19: /** The class that holds all the constants. */
+20: public final class Constants {
+21:   // We always use square board, so only one size is needed
+22:   public static final int BOARD_SIZE = 8;
+23:   public static final int PLANE_CELL_COUNT = 8;
+24:   public static final boolean USE_MODEL_FROM_TF = true;
+25:   public static final String TF_TFLITE_MODEL = "planestrike_tf.tflite";
+26:   public static final String TF_AGENTS_TFLITE_MODEL = "planestrike_tf_agents.tflite";
+27:   public static final String TAG = "TfLiteRLDemo";
+28: 
+29:   // Cell status values to feed into the model
+// FILE lite/examples/reinforcement_learning/android/app/src/main/java/org/tensorflow/lite/examples/reinforcementlearning/PlaneStrikeAgent.java
+
+
+=== END CASE C049
+
+=== CASE C051
+Model file: example/android/app/src/main/assets/fastspeech2_quant.tflite
+
+MODEL CONTRACT (read from the binary):
+{"inputs": [{"shape": [1, 1], "dtype": "int32", "q": [0.0, 0]}, {"shape": [1], "dtype": "int32", "q": [0.0, 0]}, {"shape": [1], "dtype": "float32", "q": [0.0, 0]}, {"shape": [1], "dtype": "float32", "q": [0.0, 0]}, {"shape": [1], "dtype": "float32", "q": [0.0, 0]}], "outputs": [{"shape": [1, 1, 80], "dtype": "float32", "q": [0.0, 0]}, {"shape": [1, 1, 80], "dtype": "float32", "q": [0.0, 0]}, {"shape": [1, 1], "dtype": "int32", "q": [0.0, 0]}, {"shape": [1, 1], "dtype": "float32", "q": [0.0, 0]}, {"shape": [1, 1], "dtype": "float32", "q": [0.0, 0]}]}
+
+SOURCE EXCERPTS (line numbers from the file):
+// FILE android/src/main/kotlin/com/tensorspeech/tensorflowtts/tts/TtsManager.kt
+30:                     mWorker = InputWorker(fastspeech, vocoder)
+31:                     workerMap[key] = mWorker
+32:                     callback?.invoke()
+33:                 } catch (e: Exception) {
+34:                     Log.e(TAG, "mWorker init failed", e)
+35:                 }
+36:                 TtsStateDispatcher.instance.onTtsReady()
+58:         try {
+59:             FileOutputStream(f).use { myOutput ->
+60:                 context.assets.open(strOutFileName).use { myInput ->
+61:                     val buffer = ByteArray(1024)
+62:                     var length = myInput.read(buffer)
+63:                     while (length > 0) {
+64:                         myOutput.write(buffer, 0, length)
+68:                     Log.d(TAG, "Copy task successful")
+69:                 }
+70:             }
+71:         } catch (e: Exception) {
+72:             Log.e(TAG, "copyFile: Failed to copy", e)
+73:         } finally {
+74:             Log.d(TAG, "end copy file $strOutFileName")
+90:     companion object {
+91:         private const val TAG = "TtsManager"
+92:         var instance: TtsManager = TtsManager()
+93:         private const val FASTSPEECH2_MODULE = "fastspeech2_quant.tflite"
+94:         private const val MELGAN_MODULE = "mbmelgan.tflite"
+95:     }
+96: }
+
+=== END CASE C051
+
+=== CASE C054
+Model file: app/src/main/assets/model.tflite
+
+MODEL CONTRACT (read from the binary):
+{"inputs": [{"shape": [1, 221, 20], "dtype": "float32", "q": [0.0, 0]}], "outputs": [{"shape": [1, 50], "dtype": "float32", "q": [0.0, 0]}]}
+
+SOURCE EXCERPTS (line numbers from the file):
+// FILE app/src/main/java/com/example/fltr/CustomMFCC.java
+17:     private static final int SAMPLE_RATE = 44100;
+18:     private static final int NUM_MFCC = 20;
+19:     private static final int NUM_MELS = 40;
+20:     private static final int FFT_SIZE = 2048;
+21:     static final int HOP_SIZE = 512;
+22:     private static final int TARGET_NUM_FRAMES = 221;
+23:     private static final double PRE_EMPHASIS = 0.97;
+24: 
+39: 
+40:     public static class InferenceHelper {
+41:         public final Interpreter tflite;
+42:         public final List<String> labels;
+43: 
+44:         public InferenceHelper(Context context) throws IOException {
+45:             MappedByteBuffer model = FileUtil.loadMappedFile(context, "model.tflite");
+46:             tflite = new Interpreter(model);
+47:             labels = FileUtil.loadLabels(context, "labels.txt");
+48:         }
+49: 
+50:         // New method to run inference
+55:             int mfccCount = paddedMfcc[0].length;
+56: 
+57:             // Prepare input in original orientation [1][timeSteps][mfccCount]
+58:             float[][][] input = new float[1][timeSteps][mfccCount];
+59:             for (int i = 0; i < timeSteps; i++) {
+60:                 for (int j = 0; j < mfccCount; j++) {
+61:                     input[0][i][j] = paddedMfcc[i][j];
+71:             }
+72: 
+73:             // Run inference
+74:             float[][] output = new float[1][labels.size()];
+75:             tflite.run(input, output);
+76:             float[] confidences = output[0];
+77: 
+78:             // Get best prediction
+79:             int bestIdx = argmax(confidences);
+80:             float confidence = confidences[bestIdx];
+81:             String predictedLabel = labels.get(bestIdx);
+82: 
+83:             Log.d("CustomMFCC", "Predicted class index: " + bestIdx);
+84:             Log.d("CustomMFCC", "Predicted label: " + predictedLabel);
+129:         int originalFrameCount = mfcc.length;
+130: 
+131:         // Deep copy original MFCC (before padding)
+132:         float[][] originalMfcc = new float[originalFrameCount][NUM_MFCC];
+133:         for (int i = 0; i < originalFrameCount; i++) {
+134:             System.arraycopy(mfcc[i], 0, originalMfcc[i], 0, NUM_MFCC);
+135:         }
+136: 
+137:         // Pad/truncate to TARGET_NUM_FRAMES
+138:         float[][] finalMFCC = new float[TARGET_NUM_FRAMES][NUM_MFCC];
+139:         int copyLen = Math.min(TARGET_NUM_FRAMES, mfcc.length);
+140:         for (int i = 0; i < copyLen; i++) {
+141:             System.arraycopy(mfcc[i], 0, finalMFCC[i], 0, NUM_MFCC);
+148:     }
+149: 
+150:     private static float[] normalizeAndPreEmphasize(short[] pcm) {
+151:         float[] floatSignal = new float[pcm.length];
+152:         for (int i = 0; i < pcm.length; i++) {
+153:             floatSignal[i] = pcm[i] / 32768.0f;
+154:         }
+155: 
+156:         float[] preEmphasized = new float[floatSignal.length];
+157:         preEmphasized[0] = floatSignal[0];
+158:         for (int i = 1; i < floatSignal.length; i++) {
+159:             preEmphasized[i] = (float) (floatSignal[i] - PRE_EMPHASIS * floatSignal[i - 1]);
+163:     }
+164: 
+165:     private static float[][] frameSignal(float[] signal) {
+166:         int numFrames = 1 + (signal.length - FFT_SIZE) / HOP_SIZE;
+167:         float[][] frames = new float[numFrames][FFT_SIZE];
+168: 
+169:         for (int i = 0; i < numFrames; i++) {
+170:             int start = i * HOP_SIZE;
+171:             for (int j = 0; j < FFT_SIZE; j++) {
+172:                 frames[i][j] = (start + j < signal.length) ?
+173:                         (float) (signal[start + j] * (0.54 - 0.46 * Math.cos(2 * Math.PI * j / (FFT_SIZE - 1)))) :
+174:                         0;
+175:             }
+176:         }
+179: 
+180:     private static double[][] computePowerSpectrogram(float[][] frames) {
+181:         int numFrames = frames.length;
+182:         double[][] powerSpec = new double[numFrames][FFT_SIZE / 2 + 1];
+183: 
+184:         for (int i = 0; i < numFrames; i++) {
+185:             double[] real = new double[FFT_SIZE];
+186:             double[] imag = new double[FFT_SIZE];
+187:             for (int j = 0; j < FFT_SIZE; j++) {
+188:                 real[j] = frames[i][j];
+189:                 imag[j] = 0.0;
+190:             }
+191:             fft(real, imag);
+192: 
+193:             for (int k = 0; k < FFT_SIZE / 2 + 1; k++) {
+194:                 powerSpec[i][k] = (real[k] * real[k] + imag[k] * imag[k]) / FFT_SIZE;
+195:             }
+196:         }
+197:         return powerSpec;
+211: 
+212:         int[] bin = new int[melPoints.length];
+213:         for (int i = 0; i < melPoints.length; i++) {
+214:             bin[i] = (int) Math.floor((FFT_SIZE + 1) * melPoints[i] / SAMPLE_RATE);
+215:         }
+216: 
+217:         for (int i = 0; i < nFrames; i++) {
+239: 
+240:     private static float[][] dct(double[][] melSpec) {
+241:         int nFrames = melSpec.length;
+242:         float[][] mfcc = new float[nFrames][NUM_MFCC];
+243: 
+244:         for (int i = 0; i < nFrames; i++) {
+245:             for (int k = 0; k < NUM_MFCC; k++) {
+// FILE app/src/main/java/com/example/fltr/InferenceEngine.java
+11: public class InferenceEngine {
+12: 
+13:     private final Interpreter tflite;
+14:     private final List<String> labels;
+15: 
+16:     public InferenceEngine(Context context) {
+17:         try {
+18:             MappedByteBuffer model = FileUtil.loadMappedFile(context, "final_model.tflite"); // ✅ load model from assets
+19:             tflite = new Interpreter(model);
+20:             labels = FileUtil.loadLabels(context, "labels.txt"); // ✅ load labels from assets
+21:         } catch (IOException e) {
+22:             throw new RuntimeException("Failed to load model or labels", e);
+23:         }
+24:     }
+25: 
+29:                     + (modelInput == null ? "null" : modelInput.length + "x" + modelInput[0].length + "x" + modelInput[0][0].length));
+30:         }
+31: 
+32:         float[][] output = new float[1][labels.size()];
+33:         tflite.run(modelInput, output);
+34: 
+35:         int bestIndex = 0;
+36:         float max = output[0][0];
+47: 
+48: 
+49:     private String getLabel(int index) {
+50:         return (index >= 0 && index < labels.size()) ? labels.get(index) : "unknown";
+51:     }
+52: }
+
+=== END CASE C054
+
+=== CASE C056
+Model file: app/src/main/ml/model.tflite
+
+MODEL CONTRACT (read from the binary):
+{"inputs": [{"shape": [1, 224, 224, 3], "dtype": "float32", "q": [0.0, 0]}], "outputs": [{"shape": [1, 37], "dtype": "float32", "q": [0.0, 0]}]}
+
+SOURCE EXCERPTS (line numbers from the file):
+// FILE app/src/main/java/com/example/lostandfoundapp/MyApplication.java
+18: public class MyApplication extends Application {
+19: 
+20:     private Interpreter tflite;
+21:     private List<String> labels;
+22: 
+23:     @Override
+24:     public void onCreate() {
+27:         // Load the TensorFlow Lite model
+28:         try {
+29:             tflite = new Interpreter(loadModelFile());
+30:             labels = loadLabels();  // Ensure this method correctly initializes the labels list
+31:         } catch (IOException e) {
+32:             Log.e("MyApplication", "Error loading model or labels", e);
+33:         }
+34:     }
+35: 
+36:     private MappedByteBuffer loadModelFile() throws IOException {
+37:         AssetFileDescriptor fileDescriptor = this.getAssets().openFd("model.tflite");
+38:         FileInputStream inputStream = new FileInputStream(fileDescriptor.getFileDescriptor());
+39:         FileChannel fileChannel = inputStream.getChannel();
+40:         long startOffset = fileDescriptor.getStartOffset();
+42:         return fileChannel.map(FileChannel.MapMode.READ_ONLY, startOffset, declaredLength);
+43:     }
+44: 
+45:     private List<String> loadLabels() throws IOException {
+46:         List<String> labelList = new ArrayList<>();
+47:         BufferedReader reader = new BufferedReader(new InputStreamReader(this.getAssets().open("labels.txt")));
+48:         String line;
+49:         while ((line = reader.readLine()) != null) {
+50:             labelList.add(line);
+57:         return tflite;
+58:     }
+59: 
+60:     public List<String> getLabels() {
+61:         return labels;
+62:     }
+63: }
+
+=== END CASE C056
+
+=== CASE C061
+Model file: python/mobilenet_v2_custom.tflite
+
+MODEL CONTRACT (read from the binary):
+{"inputs": [{"shape": [1, 224, 224, 3], "dtype": "float32", "q": [0.0, 0]}], "outputs": [{"shape": [1, 182], "dtype": "float32", "q": [0.0, 0]}]}
+
+SOURCE EXCERPTS (line numbers from the file):
+// FILE MuseumGuideApp/app/src/main/java/com/example/museumguide/data/TfLiteIClassifier.kt
+7: import com.example.museumguide.domain.IClassifier
+8: import org.tensorflow.lite.support.image.ImageProcessor
+9: import org.tensorflow.lite.support.image.TensorImage
+10: import org.tensorflow.lite.support.image.ops.ResizeOp
+11: import org.tensorflow.lite.task.core.BaseOptions
+12: import org.tensorflow.lite.task.core.vision.ImageProcessingOptions
+13: import org.tensorflow.lite.task.vision.classifier.ImageClassifier
+33:         try {
+34:             classifier = ImageClassifier.createFromFileAndOptions(
+35:                 context,
+36:                 "mobilenet_v2_custom.tflite",
+37:                 options
+38:             )
+39:         } catch (e: IllegalStateException) {
+40:             e.printStackTrace()
+41:         }
+42:     }
+47:         }
+48: 
+49:         val imageProcessor = ImageProcessor.Builder()
+50:             .add(ResizeOp(224, 224, ResizeOp.ResizeMethod.NEAREST_NEIGHBOR))
+51:             .build()
+52:         val tensorImage = imageProcessor.process(TensorImage.fromBitmap(bitmap))
+53: 
+
+=== END CASE C061
+
+=== CASE C062
+Model file: app/src/main/assets/model_unquant.tflite
+
+MODEL CONTRACT (read from the binary):
+{"inputs": [{"shape": [1, 224, 224, 3], "dtype": "float32", "q": [0.0, 0]}], "outputs": [{"shape": [1, 11], "dtype": "float32", "q": [0.0, 0]}]}
+
+SOURCE EXCERPTS (line numbers from the file):
+// FILE app/src/main/java/com/huytran/goodlife/pages/scanner/helper/ImageClassifier.java
+23: import java.util.List;
+24: 
+25: public class ImageClassifier {
+26:     private List<String> labels;
+27:     private Interpreter interpreter;
+28: 
+29:     public ImageClassifier(Context context) throws IOException {
+30:         interpreter = new Interpreter(loadModelFile(context, "model_unquant.tflite"));
+31:         labels = loadLabels(context, "labels.txt");
+32:     }
+33: 
+34:     private MappedByteBuffer loadModelFile(Context context, String modelPath) throws IOException {
+40:         return fileChannel.map(FileChannel.MapMode.READ_ONLY, startOffset, declaredLength);
+41:     }
+42: 
+43:     private List<String> loadLabels(Context context, String labelPath) throws IOException {
+44:         BufferedReader reader = new BufferedReader(new InputStreamReader(context.getAssets().open(labelPath)));
+45:         List<String> result = new ArrayList<>();
+46:         String line;
+52:     }
+53: 
+54:     public String classify(Bitmap bitmap) {
+55:         bitmap = Bitmap.createScaledBitmap(bitmap, 224, 224, true);
+56:         TensorImage tensorImage = new TensorImage(DataType.UINT8);
+57:         tensorImage.load(bitmap);
+58: 
+59:         TensorBuffer output = TensorBuffer.createFixedSize(new int[]{1, labels.size()}, DataType.UINT8);
+60:         interpreter.run(tensorImage.getBuffer(), output.getBuffer().rewind());
+61: 
+62:         byte[] outputArray = output.getBuffer().array();
+63:         int maxIndex = 0;
+70:             }
+71:         }
+72: 
+73:         return labels.get(maxIndex) + " (" + maxConfidence + ")";
+74:     }
+75: 
+76:     public String classifyFLOAT32(Bitmap bitmap) {
+77:         bitmap = Bitmap.createScaledBitmap(bitmap, 224, 224, true);
+78: 
+79:         // Tạo TensorImage để nạp ảnh
+80: 
+87:         tensorImage = imageProcessor.process(tensorImage);
+88: 
+89:         // Tạo đầu ra TensorBuffer
+90:         TensorBuffer output = TensorBuffer.createFixedSize(new int[]{1, labels.size()}, DataType.FLOAT32);
+91: 
+92:         // Chạy mô hình
+93:         interpreter.run(tensorImage.getBuffer(), output.getBuffer().rewind());
+94: 
+95:         // Lấy mảng float kết quả
+96:         float[] outputArray = output.getFloatArray();
+97: 
+98:         // Tìm nhãn có độ tin cậy cao nhất
+99:         int maxIndex = 0;
+114:             }
+115:         }
+116: 
+117:         return labels.get(maxIndex);
+118:     }
+119: 
+120:     public List<Pair<String, Float>> classifyTopK(Bitmap bitmap, int topK) {
+121:         bitmap = Bitmap.createScaledBitmap(bitmap, 224, 224, true);
+122:         TensorImage tensorImage = new TensorImage(DataType.FLOAT32);
+123:         tensorImage.load(bitmap);
+124: 
+125:         TensorBuffer output = TensorBuffer.createFixedSize(new int[]{1, labels.size()}, DataType.FLOAT32);
+126:         interpreter.run(tensorImage.getBuffer(), output.getBuffer().rewind());
+127: 
+128:         float[] outputArray = output.getFloatArray();
+129: 
+130:         // Tạo list cặp (label, confidence)
+131:         List<Pair<String, Float>> labeledConfidences = new ArrayList<>();
+132:         for (int i = 0; i < outputArray.length; i++) {
+133:             labeledConfidences.add(new Pair<>(labels.get(i), outputArray[i]));
+134:         }
+135: 
+136:         // Sắp xếp giảm dần theo confidence
+
+=== END CASE C062
+
+=== CASE C065
+Model file: app/assets/fruit_detector_quantized.tflite
+
+MODEL CONTRACT (read from the binary):
+{"inputs": [{"shape": [1, 224, 224, 3], "dtype": "uint8", "q": [0.0078431386500597, 1]}], "outputs": [{"shape": [1, 21], "dtype": "uint8", "q": [0.00390625, 0]}]}
+
+SOURCE EXCERPTS (line numbers from the file):
+// FILE app/src/main/java/com/czy/ttu/ml/FruitClassifier.kt
+11: 
+12: class FruitClassifier(private val context: Context) {
+13:     private var interpreter: Interpreter? = null
+14:     private var labels: List<String> = emptyList()
+15:     private val imageSize = 224
+16: 
+17:     init {
+18:         loadModel()
+19:         loadLabels()
+20:     }
+21: 
+22:     private fun loadModel() {
+23:         val modelFile = loadModelFile("fruit_detector_quantized.tflite")
+24:         val options = Interpreter.Options().apply {
+25:             setNumThreads(4)
+26:         }
+36:         return fileChannel.map(FileChannel.MapMode.READ_ONLY, startOffset, declaredLength)
+37:     }
+38: 
+39:     private fun loadLabels() {
+40:         val json = context.assets.open("class_names.json")
+41:             .bufferedReader()
+42:             .use { it.readText() }
+43:         labels = Gson().fromJson(json, Array<String>::class.java).toList()
+44:     }
+45: 
+46:     fun classify(bitmap: Bitmap): ClassificationResult {
+47:         val resizedBitmap = Bitmap.createScaledBitmap(bitmap, imageSize, imageSize, true)
+48:         val input = preprocessImage(resizedBitmap)
+49:         val output = Array(1) { ByteArray(labels.size) }
+50: 
+51:         interpreter?.run(input, output)
+52: 
+53:         // Dequantize output: scale * (value - zero_point)
+54:         // Untuk quantized model, biasanya scale = 0.00390625, zero_point = 0
+61:         val confidence = probabilities[maxIndex]
+62: 
+63:         return ClassificationResult(
+64:             fruitName = labels[maxIndex],
+65:             confidence = confidence
+66:         )
+67:     }
+68: 
+69:     private fun preprocessImage(bitmap: Bitmap): ByteBuffer {
+70:         val byteBuffer = ByteBuffer.allocateDirect(imageSize * imageSize * 3)
+71:         byteBuffer.order(ByteOrder.nativeOrder())
+72: 
+73:         val intValues = IntArray(imageSize * imageSize)
+74:         bitmap.getPixels(intValues, 0, imageSize, 0, 0, imageSize, imageSize)
+75: 
+76:         var pixel = 0
+77:         for (_i in 0 until imageSize) {
+78:             for (_j in 0 until imageSize) {
+79:                 val value = intValues[pixel++]
+80:                 
+81:                 // Extract RGB values (0-255)
+
+=== END CASE C065
+
+=== CASE C067
+Model file: saca-machine-learning-app/model.tflite
+
+MODEL CONTRACT (read from the binary):
+{"inputs": [{"shape": [1, 234], "dtype": "float32", "q": [0.0, 0]}], "outputs": [{"shape": [1, 1], "dtype": "float32", "q": [0.0, 0]}, {"shape": [1, 3], "dtype": "float32", "q": [0.0, 0]}, {"shape": [1, 1], "dtype": "int32", "q": [0.0, 0]}, {"shape": [1, 5], "dtype": "int32", "q": [0.0, 0]}]}
+
+SOURCE EXCERPTS (line numbers from the file):
+// FILE saca-android-app/app/src/main/java/com/example/saca/ml/TFLiteInferenceEngine.kt
+53:         }
+54: 
+55:         // Build input vector from vocab
+56:         val inputVector = FloatArray(vocab.size) { index ->
+57:             if (symptomText.lowercase().contains(
+58:                     vocab.getOrNull(index)?.lowercase() ?: ""
+59:                 )) 1f else 0f
+66:             var detectedShapes: List<IntArray>? = null
+67:             try {
+68:                 val interpCls = interpreter!!.javaClass
+69:                 val getOutputCount = interpCls.methods.firstOrNull { it.name == "getOutputTensorCount" }
+70:                 val count = getOutputCount?.invoke(interpreter) as? Int
+71:                 val getOutputTensor = interpCls.methods.firstOrNull { it.name == "getOutputTensor" && it.parameterTypes.size == 1 }
+72:                 if (count != null && getOutputTensor != null) {
+73:                     val shapes = mutableListOf<IntArray>()
+74:                     for (i in 0 until count) {
+75:                         val tensorObj = getOutputTensor.invoke(interpreter, i)
+76:                         // try shape(), then shapeSignature()
+77:                         val shapeMethod = tensorObj.javaClass.methods.firstOrNull { it.name == "shape" && it.parameterCount == 0 }
+78:                         val shapeSigMethod = tensorObj.javaClass.methods.firstOrNull { it.name == "shapeSignature" && it.parameterCount == 0 }
+92: 
+93:                         val inner = if (shape.size >= 2) shape[1] else shape[0]
+94:                         if (dtName == "INT32") {
+95:                             outputMap[i] = Array(1) { IntArray(inner) }
+96:                         } else {
+97:                             outputMap[i] = Array(1) { FloatArray(inner) }
+98:                         }
+99:                     }
+100:                     detectedShapes = shapes
+101:                 }
+102:             } catch (e: Exception) {
+103:                 android.util.Log.w("TFLite", "Reflection of output tensors failed: ${e.message}")
+104:             }
+105: 
+106:             // Fallback: if reflection failed, allocate reasonable defaults
+107:             if (outputMap.isEmpty()) {
+108:                 val maxVocab = maxOf(1, vocab.size)
+109:                 outputMap[0] = Array(1) { FloatArray(maxVocab) }
+110:                 outputMap[1] = Array(1) { FloatArray(3) }
+111:                 outputMap[2] = Array(1) { FloatArray(1) }
+112:                 outputMap[3] = Array(1) { FloatArray(1) }
+113:             }
+114: 
+115:             interpreter!!.runForMultipleInputsOutputs(inputs, outputMap)
+122:                         val inner = obj.getOrNull(0)
+123:                         when (inner) {
+124:                             is FloatArray -> inner
+125:                             is IntArray -> inner.map { it.toFloat() }.toFloatArray()
+126:                             else -> FloatArray(0)
+127:                         }
+128:                     }
+129:                     else -> FloatArray(0)
+130:                 }
+131:             }
+132: 
+134:             val suggestionScores = outputs.firstOrNull { it.size == vocab.size }
+135:                 ?: outputs.maxByOrNull { it.size }
+136: 
+137:             val severityArr = outputs.firstOrNull { it.size == 3 } ?: FloatArray(3) { 0f }
+138: 
+139:             val scalarOutputs = outputs.filter { it.size == 1 }
+140:             val confidenceVal = scalarOutputs.getOrNull(0)?.getOrNull(0) ?: 0f
+173: 
+174:     // Load .tflite file from assets into a MappedByteBuffer
+175:     private fun loadModelFile(): MappedByteBuffer {
+176:         val fileDescriptor = context.assets.openFd("model.tflite")
+177:         val inputStream = FileInputStream(fileDescriptor.fileDescriptor)
+178:         return inputStream.channel.map(
+179:             FileChannel.MapMode.READ_ONLY,
+195:                 is org.json.JSONArray -> parsed
+196:                 is org.json.JSONObject -> {
+197:                     // Some vocab files wrap the array in an object under `symptom_ids`
+198:                     parsed.optJSONArray("symptom_ids") ?: parsed.optJSONArray("symptoms") ?: org.json.JSONArray()
+199:                 }
+200:                 else -> org.json.JSONArray()
+201:             }
+202:             return List(jsonArray.length()) { i -> jsonArray.optString(i) }
+203:         } catch (e: Exception) {
+204:             android.util.Log.e("TFLite", "Failed to parse vocab JSON: ${e.message}")
+205:             return emptyList()
+206:         }
+
+=== END CASE C067
+
+=== CASE C069
+Model file: ReceiptLedgerApp/receipt_line_classifier.tflite
+
+MODEL CONTRACT (read from the binary):
+{"inputs": [{"shape": [1, 12], "dtype": "int32", "q": [0.0, 0]}, {"shape": [1, 18], "dtype": "float32", "q": [0.0, 0]}], "outputs": [{"shape": [1, 12], "dtype": "float32", "q": [0.0, 0]}]}
+
+SOURCE EXCERPTS (line numbers from the file):
+// FILE ReceiptLedgerApp/app/src/main/java/com/example/receiptledger/ml/TFLiteReceiptLineClassifier.kt
+19:         val model = interpreter ?: return fallback.classify(line, context)
+20:         return runCatching {
+21:             val featureInput = arrayOf(featureExtractor.lineFeatureVector(line))
+22:             val output = Array(1) { FloatArray(ReceiptLineLabel.entries.size) }
+23:             if (model.inputTensorCount >= 2) {
+24:                 val tokenInput = arrayOf(featureExtractor.lineTokenIds(line))
+25:                 model.runForMultipleInputsOutputs(
+33:                     mutableMapOf<Int, Any>(0 to output)
+34:                 )
+35:             } else {
+36:                 model.run(featureInput, output)
+37:             }
+38:             val probabilities = ReceiptLineLabel.entries.associateWith { label -> output[0][label.ordinal] }
+39:             val best = probabilities.maxBy { it.value }
+49:     }
+50: 
+51:     private fun orderedInputs(model: Interpreter, inputsByName: Map<String, Any>): Array<Any> {
+52:         return Array(model.inputTensorCount) { index ->
+53:             val tensorName = model.getInputTensor(index).name()
+54:             inputsByName.entries
+55:                 .sortedByDescending { it.key.length }
+56:                 .firstOrNull { (key, _) -> tensorName.contains(key) }
+64:     }
+65: 
+66:     companion object {
+67:         const val MODEL_ASSET = "receipt_line_classifier.tflite"
+68: 
+69:         private fun loadInterpreter(context: Context, assetName: String): Interpreter? {
+70:             return runCatching {
+// FILE ReceiptLedgerApp/app/src/main/java/com/example/receiptledger/ml/TFLiteReceiptTokenClassifier.kt
+24:         return runCatching {
+25:             line.words.map { token ->
+26:                 val featureInput = arrayOf(featureExtractor.tokenFeatureVector(line, token))
+27:                 val output = Array(1) { FloatArray(ReceiptTokenLabel.entries.size) }
+28:                 when {
+29:                     model.inputTensorCount >= 3 -> {
+30:                         val contextTokenInput = arrayOf(featureExtractor.tokenContextIds(line, token, receiptContext))
+57:                         )
+58:                     }
+59:                     else -> {
+60:                         model.run(featureInput, output)
+61:                     }
+62:                 }
+63:                 val best = ReceiptTokenLabel.entries.maxBy { output[0][it.ordinal] }
+78:     }
+79: 
+80:     private fun orderedInputs(model: Interpreter, inputsByName: Map<String, Any>): Array<Any> {
+81:         return Array(model.inputTensorCount) { index ->
+82:             val tensorName = model.getInputTensor(index).name()
+83:             inputsByName.entries
+84:                 .sortedByDescending { it.key.length }
+85:                 .firstOrNull { (key, _) -> tensorName.contains(key) }
+
+=== END CASE C069

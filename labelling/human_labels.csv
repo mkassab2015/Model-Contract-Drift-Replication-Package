@@ -1,0 +1,81 @@
+case_id,verdict,elements,effect,note
+C001,consistent,,,"Lines 98-99 feed float [1,3,384,384] (INPUT_SIZE=384, l.214) into an all-dynamic input, and l.102-103 check the output shape at runtime."
+C002,cannot_tell,,,Lines 51-54 only pass joiner.onnx as a path in a sherpa-onnx config; no tensor is fed or read in the excerpt.
+C003,consistent,,,"Lines 35 and 274-275 resize to 640 with /255 float normalisation, and l.95-96 assume 300 detections x 6 features, matching [1,300,6]."
+C004,cannot_tell,,,"Lines 250 and 259 size buffers from VisionContract.INPUT_BYTES/OUTPUT_BYTES, whose MODEL_HEIGHT/WIDTH/CLASSES constants are defined outside the excerpt."
+C005,cannot_tell,,,Line 121 only loads the reminder model; the feature count (REMINDER_FEATURE_COUNT) and label list come from outside the excerpt and no run() for it is shown.
+C006,consistent,,,"Line 67 allocates Array(1){FloatArray(9)} matching [1,9]; the input (l.93-97) is a [1,n] float array whose length is not countable from the excerpt."
+C007,consistent,,,"Lines 204-207 feed a float NCHW tensor of dynamic H/W and l.211 reads a 4-D float output, matching [-1,3,-1,-1] -> [-1,1,-1,-1]."
+C008,consistent,,,"Lines 285-309 pass three inputs (int32, float32, int32) and float[1][1] output, matching the contract; MAX_LEN and the feature count are not visible."
+C009,adaptive,,,Lines 40-42 read the output shape from the interpreter and l.48 sizes the result from it; the input buffer (l.60) is sized from the data passed in.
+C010,inconsistent,input_shape,crash,"MainActivity l.79 sets TF_OD_API_INPUT_SIZE=640 and passes it at l.127-133, but the model input is 320x320 (DetectorFactory l.32 has the right value)."
+C011,adaptive,,,Lines 40-42 read the output shape from the interpreter and l.48 sizes the result from it; the input buffer (l.60) is sized from the data passed in.
+C012,inconsistent,input_shape;output_shape;label_count,crash,"Line 162 allocates 12 bytes for a [1,50,6] float input (1200 bytes), l.168 allocates 4 bytes for [1,11], and l.178 has 4 labels for 11 classes; no try/catch."
+C013,consistent,,,"Lines 460-461 default max_length=128 and num_classes=4, and l.580 allocates float[1][numClasses], matching [1,128] -> [1,4]."
+C014,consistent,,,"Lines 36 and 256-258 resize to 518x518 with /255 float normalisation, matching [1,518,518,3] float32; the output buffer is not shown."
+C015,cannot_tell,,,"Line 74 allocates float[1][breedCount] and l.76 uses imgsize, both defined outside the excerpt; the shape read at l.83-85 is not used for the array."
+C016,cannot_tell,,,"Line 36 sizes the output from labels.txt and l.51 uses maxLen, neither of which is resolvable from the excerpt."
+C017,cannot_tell,,,"Line 193 requires input shape [1, MAX_SEQ_LEN] while the contract is [1,1], but MAX_SEQ_LEN and any resizeInput before the check (l.170-176) are outside the excerpt."
+C018,adaptive,,,Lines 35-41 size the input buffer and output array from getInputTensor/getOutputTensor shapes.
+C019,consistent,,,Lines 81-82 allocate [2][1024] and [2][521] outputs matching the contract; the input (l.76) is FRAME*4 bytes with FRAME=16384 per the l.22 comment.
+C020,adaptive,,,"Lines 50-52/77-79 use the Task library ImageClassifier, which sizes its own buffers; ResizeOp(224,224)+CastOp(UINT8) at l.64-66 also agree."
+C021,inconsistent,output_shape;label_count,crash,"PlagasModel.kt l.35 allocates FloatArray(5) with 5 labels (l.39) for a [1,3] output; runModel.kt l.41-47 uses 3 and is fine."
+C022,consistent,,,"Lines 76-77 set input size 224 and non-quantized, matching [1,224,224,3] float32; the output array is not shown."
+C023,consistent,,,"Lines 34-36 allocate 384x384x3 floats and l.130 a [1,1,1,100] bottleneck, matching both inputs; the output contract is shapeless so it cannot be compared."
+C024,consistent,,,"Lines 94-95 and 556 build a [1,30,132] float input matching the contract; the output (l.565) is sized from labels.txt, which is not visible."
+C025,inconsistent,input_shape,crash,"MainActivity l.79 sets TF_OD_API_INPUT_SIZE=640 and passes it at l.127-133, but the model input is 320x320 (DetectorFactory l.32 has the right value)."
+C026,consistent,,,"Line 23 sets 416, l.210 allocates 416*416*3*4 bytes in CHW order (l.212) and l.130 allocates float[1][6][3549], all matching."
+C027,adaptive,,,"Lines 46-47 read input/output shapes, l.275 sizes the output TensorBuffer from them and l.280 resizes the dynamic input before run."
+C028,consistent,,,"Line 238 allocates 4*224*224*3 bytes and l.191-192 allocate [1][2] float and [1][7][7][1280] byte outputs, matching both output tensors."
+C029,inconsistent,label_count,crash,"Line 16 lists 6 labels but the output has 8 classes, so labels[i] at l.84 (and l.75) goes out of bounds; no try/catch."
+C030,cannot_tell,,,"Line 32 sizes the output from labels.txt and l.54 uses maxLen, neither of which is resolvable from the excerpt."
+C031,cannot_tell,,,"Only the constant ALL_MODEL_PATH (l.697) refers to this model; the run() calls shown (l.524, 563, 575) are for the respeck and thingy interpreters."
+C032,consistent,,,"Lines 48-49 and 80/102 build [N][3000][1] input and [N][4] output, matching 3000x1 -> 4; the batch dimension is the epoch count rather than 1."
+C033,consistent,,,"Line 194 allocates 4*224*224*3 bytes and l.210 allocates at least 5 output floats, matching [1,224,224,3] -> [1,5]."
+C034,inconsistent,tensor_count,crash,"Line 206 loads the model with the Task-library ObjectDetector, which expects 4 detection outputs, but the model has one raw [1,13,13,75] output; only IOException is caught at l.38."
+C035,adaptive,,,Lines 74-91 read the input shape and both output shapes/dtypes from the interpreter; NUM_CLASSES=4 and NUM_MASKS=32 (l.44-45) also agree with 40 channels.
+C036,consistent,,,"Line 239 sets INPUT_SIZE=3000 and l.242 lists 5 sleep stages, matching [1,1,3000,1] -> [1,1,5]; the buffer code itself is not shown."
+C037,cannot_tell,,,"Lines 128-130 size the input from idf_weights and the output from labels, both loaded from icon_vocab.json and not visible."
+C038,consistent,,,"Line 40 sets MODEL_INPUT=6 and l.59 allocates a 4-byte output buffer, matching [1,6] -> [1,1] float32."
+C039,consistent,,,"Lines 60-62 and 86-92 pass three int arrays and an 8-byte output buffer, matching 3 int32 inputs -> [1,2] float32; MAX_LEN is not visible."
+C040,inconsistent,input_shape,silent_degradation,"Line 71 feeds [1,3,256,256] (DEFAULT_INPUT=256, l.121) to a fixed [1,3,400,600] input; the failure is caught at l.89 and the original bitmap returned."
+C043,cannot_tell,,,Lines 10-14 only map the model file into an Interpreter; no input or output code is shown.
+C049,cannot_tell,,,"Only constants are shown (l.22-26); the PlaneStrikeAgent excerpt is empty, so no feed or read code is visible."
+C051,cannot_tell,,,Line 93 only names the model file; no tensor is fed or read in the excerpt.
+C054,consistent,,,"Lines 18 and 22 set 20 MFCCs x 221 frames and l.58 builds [1][221][20], matching the input; the output (l.74) is sized from labels.txt."
+C056,cannot_tell,,,Lines 29-42 only load the model and labels; no run() call or buffer is shown.
+C061,adaptive,,,"Lines 34-38 use the Task library ImageClassifier, which sizes its own buffers; ResizeOp(224,224) at l.50 also agrees."
+C062,inconsistent,input_dtype;output_dtype,crash,"classify() at l.56-60 feeds a UINT8 TensorImage (150,528 bytes) and a UINT8 output buffer to a float32 model (602,112 bytes in, float out); no try/catch."
+C065,consistent,,,Lines 15 and 70 allocate 224*224*3 bytes for the uint8 input and l.49 uses a byte output; the label count comes from class_names.json.
+C067,adaptive,,,Lines 68-99 size every output array from the interpreter's output tensor shapes and dtypes; the input (l.56) is sized from the vocab file.
+C069,cannot_tell,,,"Lines 21-24 size the inputs and output from featureExtractor and ReceiptLineLabel.entries, which are defined outside the excerpt."
+C071,consistent,,,"Lines 94-101 build [1][20][126] input and [1][39] output, exactly matching the contract."
+C072,adaptive,,,"Lines 109-111 read input and output shapes, l.143 sizes the output from them and l.212 uses a UINT8 TensorImage as the model expects."
+C073,cannot_tell,,,The FaceNet configuration (l.72-75) is commented out; the active model is mobile_face_net.tflite (l.78-80).
+C074,consistent,,,"Lines 91 and 113 feed float [1,3,640,640], l.122 reads a 3-D float output, and l.64 lists 4 classes matching 9 = 5 + 4."
+C075,cannot_tell,,,Line 87 shapes the input from the bitmap's own size and the labels come from objects.txt; neither is resolvable from the excerpt.
+C076,consistent,,,"Lines 55-59 set input 416, non-quantized, with coco labels, matching [1,416,416,3] float32 and 80 classes."
+C077,consistent,,,"Line 38 allocates 600 bytes and l.54 allocates 2 bytes, matching the int8 [1,600] -> [1,2] tensors; quantisation params are read at l.35-36 and 51-52."
+C078,adaptive,,,Lines 35-38 read the input shape for the resize and l.68-70 size the output TensorBuffer from the output tensor shape.
+C079,consistent,,,"Lines 24-25 and 295 allocate 4*28*28*1 bytes with /255 normalisation, matching the input; the output (l.93) is sized from labels.txt."
+C080,consistent,,,"Line 50 allocates 640*640*3*4 bytes and l.53 allocates [1][300][6], exactly matching the contract."
+C081,consistent,,,"Lines 53 and 174 allocate 4*100*100*3 bytes and l.225 allocates float[1][206], matching the contract."
+C082,cannot_tell,,,The FaceNet lines (l.72-75) are commented out and facenet_hiroki appears only inside a comment; the active model is mobile_face_net.tflite.
+C083,consistent,,,"Lines 38-39 set input 320 and 4 labels (9 = 5 + 4), and l.217-219 size the output from the interpreter."
+C084,consistent,,,"Lines 283 and 290 allocate 50*6*4 bytes and [1][14], matching [1,50,6] -> [1,14]."
+C085,consistent,,,Lines 80-82 set input 320x320 for this model and l.147-148 read the output shape from the interpreter.
+C086,inconsistent,output_shape,silent_degradation,"Line 83 allocates float[1][4] for a [1,2] output; the exception is caught at l.93 and returned as a rejected promise."
+C087,inconsistent,input_shape,silent_degradation,"MainActivity l.162-165 reads the input shape as [1,H,W,C] but the model is NCHW [1,3,608,800], so the byte count matches while the image is resized to 608x3 and laid out wrongly."
+C088,adaptive,,,Lines 326-331 read input height/width and output class count from the interpreter and size the resize and output array from them.
+C089,consistent,,,"Lines 53-54 set input 300 and quantized=true, matching the uint8 [1,300,300,3] input; output arrays are not shown."
+C090,consistent,,,"Lines 34 and 80 allocate 4*256*256*3 bytes and l.103 creates a [1,4] float output buffer, matching the contract."
+C091,consistent,,,"Lines 129-137 register 11 labels with the default 28-pixel input (l.22), and l.68-70 size the output from the interpreter."
+C092,cannot_tell,,,Line 126 only loads this model; WEEKLY_FORECAST_FEATURE_COUNT is defined outside the excerpt and no run() for it is shown.
+C093,consistent,,,"Lines 30 and 94-95 feed a 224x224 float image and l.98 creates a [1,3] float buffer from the 3 waste types at l.29."
+C094,adaptive,,,Lines 96-107 read input shape/dtype and output shape/dtype from the interpreter and build both buffers from them.
+C095,consistent,,,Line 134 allocates float[1][2] and l.114-127 validate dtype and shapes against the interpreter before running.
+C096,consistent,,,"Lines 75 and 463 resize to 224x224, and l.469-470 size the output buffer from the output tensor shape."
+C097,consistent,,,"Generated wrapper l.64-67 resizes to 300 and quantizes to uint8 with scale 0.0078125/zero-point 128; the Kotlin impl l.24-26 allocates [1][10][4], [1][10], [1][10]."
+C098,cannot_tell,,,"Lines 216-218 build the input from features.toFloatArray(), whose length is defined outside the excerpt; the output array is cut off."
+C099,inconsistent,input_shape;output_shape,crash,"Lines 147-156 pass flat float[] arrays loaded from .npy files as input and output for [1,1,1] tensors; only IOException is caught (l.265)."
+C100,consistent,,,"Lines 17-20 and 80 allocate 1*224*224*3*4 bytes and l.55 allocates [1][1], matching the contract."
